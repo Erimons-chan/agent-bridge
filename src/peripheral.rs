@@ -357,11 +357,11 @@ mod imp {
 mod imp {
     use super::{CODE_UUID, DEVICE_NAME, SERVICE_UUID};
     use anyhow::{anyhow, bail, Context, Result};
-    use dbus::arg::{Append, Arg, ArgType, IterAppend, PropMap, RefArg, Signature, Variant};
+    use dbus::arg::{Append, Arg, ArgType, IterAppend, PropMap, RefArg, Variant};
     use dbus::blocking::Connection;
-    use dbus::channel::Channel;
+    use dbus::channel::{MatchingReceiver, Sender};
     use dbus::message::MatchRule;
-    use dbus::strings::{ErrorName, Path};
+    use dbus::strings::{ErrorName, Path, Signature};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
     use std::thread::{self, JoinHandle};
