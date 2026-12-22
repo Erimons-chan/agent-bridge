@@ -47,10 +47,11 @@ agent-bridge recv --clipboard --serial /dev/cu.usbmodem*   # macOS
 # 接收结束自动发 STOP，广播停止
 ```
 
-发送方「碰一下」读取（M2 待实现，`btleplug` 扫描 + RSSI 判定）：
+发送方「碰一下」读取（**主机侧已实现**，`btleplug` 扫描 + RSSI 判定）：
 
 ```bash
-agent-bridge send --tap        # 规划中：扫描 → RSSI≥-50dBm → 读码 → LAN 传输
+agent-bridge send --tap                # 扫描 → RSSI≥-55dBm → 读码 → LAN 传输
+agent-bridge send --tap --rssi -45     # 更严格：必须贴得更近
 ```
 
 当前可用替代：手机装 nRF Connect 读 GATT code 特征，或手机 NFC 碰标签，

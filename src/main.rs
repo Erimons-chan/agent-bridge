@@ -5,7 +5,7 @@
 use agent_bridge::proto::Header;
 use agent_bridge::{recv, send, RecvOptions, SendOptions};
 use anyhow::{bail, Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::PathBuf;
@@ -26,12 +26,15 @@ struct Cli {
 enum Cmd {
     /// 接收方：生成一次性配对码，等待发送方投递内容
     Recv {
-        /// 写入文件（默认输出到 stdout）
+        /// 写入文件；目录传输时作为解包目标目录
         #[arg(long)]
         out: Option<PathBuf>,
         /// 写入系统剪贴板（仅限 UTF-8 文本）
         #[arg(long)]
         clipboard: bool,
+        /// 把内容 pipe 给 sh -c <cmd> 的 stdin（自动化）
+        #[arg(long)]
+        exec: Option<String>,
         /// 仅本机接收，关闭局域网 mDNS 广播
         #[arg(long)]
         no_lan: bool,
@@ -44,21 +47,39 @@ enum Cmd {
         /// 固定监听端口（配合 send --addr 直连，默认随机）
         #[arg(long)]
         port: Option<u16>,
-        /// 硬件 dongle 串口设备路径（需 hardware feature），如 /dev/cu.usbmodem1101
+        /// 硬件 dongle 串口设备路径（需 hardware feature）
         #[arg(long)]
         serial: Option<String>,
-    },
-    /// 发送方：凭配对码投递内容（--text / --file / 标准输入）
-    Send {
-        /// 接收方显示的配对码，例如 42-amber-fox
+        /// 每次传输前人工确认（显示来源与内容摘要）
         #[arg(long)]
-        code: String,
+        confirm: bool,
+        /// 连续接收 N 次，每次生成新码（团队轮流投递）
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+    },
+    /// 发送方：凭配对码投递内容（--text / --file / --dir / --clipboard / stdin）
+    Send {
+        /// 接收方显示的配对码，例如 42-amber-fox（与 --tap 二选一）
+        #[arg(long, conflicts_with = "tap")]
+        code: Option<String>,
+        /// 硬件碰一下：BLE 扫描附近 dongle，靠近自动读码（需 ble feature）
+        #[arg(long)]
+        tap: bool,
+        /// 碰一下的 RSSI 邻近阈值（dBm，越大越严格，默认 -55 ≈ 10-20cm）
+        #[arg(long, default_value_t = -55)]
+        rssi: i16,
         /// 直接发送一段文本
-        #[arg(long, conflicts_with = "file")]
+        #[arg(long, conflicts_with_all = ["file", "dir", "clipboard"])]
         text: Option<String>,
         /// 发送一个文件（流式传输，不限大小）
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["dir", "clipboard"])]
         file: Option<PathBuf>,
+        /// 发送整个目录（自动打包 tar，接收方 --out 自动解包）
+        #[arg(long, conflicts_with = "clipboard")]
+        dir: Option<PathBuf>,
+        /// 发送当前系统剪贴板里的文本
+        #[arg(long)]
+        clipboard: bool,
         /// 只在本机查找接收方，跳过局域网搜索
         #[arg(long)]
         local: bool,
@@ -68,6 +89,11 @@ enum Cmd {
         /// 跳过自动发现，直连接收方 ip:port（mDNS 被禁的网络）
         #[arg(long)]
         addr: Option<String>,
+    },
+    /// 生成 shell 自动补全脚本（bash/zsh/fish/elvish/powershell）
+    Completions {
+        /// 目标 shell
+        shell: clap_complete::Shell,
     },
 }
 
@@ -98,14 +124,26 @@ fn print_qr(data: &str) {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Cmd::Completions { shell } => {
+            clap_complete::generate(
+                shell,
+                &mut Cli::command(),
+                "agent-bridge",
+                &mut std::io::stdout(),
+            );
+            Ok(())
+        }
         Cmd::Recv {
             out,
             clipboard,
+            exec,
             no_lan,
             ttl,
             qr,
             port,
             serial,
+            confirm,
+            count,
         } => {
             let opts = RecvOptions {
                 out,
@@ -114,42 +152,69 @@ fn run() -> Result<()> {
                 ttl: Duration::from_secs(ttl),
                 port,
                 serial,
+                exec,
+                confirm,
             };
-            let outcome = recv(&opts, |code| {
-                eprintln!();
-                eprintln!("  配对码:  {}", code);
-                eprintln!();
-                if qr {
-                    print_qr(code);
+            for i in 0..count.max(1) {
+                if count > 1 {
+                    eprintln!("── 第 {} / {} 轮接收 ──", i + 1, count);
                 }
+                let outcome = recv(&opts, |code| {
+                    eprintln!();
+                    eprintln!("  配对码:  {}", code);
+                    eprintln!();
+                    if qr {
+                        print_qr(code);
+                    }
+                    eprintln!(
+                        "  有效期 {} 秒 · 一次性 · {} · 等待接收…",
+                        ttl,
+                        if opts.lan {
+                            "本机 + 局域网"
+                        } else {
+                            "仅本机"
+                        }
+                    );
+                    eprintln!("  发送方执行: agent-bridge send --code {}", code);
+                })?;
                 eprintln!(
-                    "  有效期 {} 秒 · 一次性 · {} · 等待接收…",
-                    ttl,
-                    if opts.lan { "本机 + 局域网" } else { "仅本机" }
+                    "已接收 {} 字节（{}{}）→ {}",
+                    outcome.bytes,
+                    outcome.header.kind,
+                    outcome
+                        .header
+                        .name
+                        .map(|n| format!(": {}", n))
+                        .unwrap_or_default(),
+                    outcome.destination
                 );
-                eprintln!("  发送方执行: agent-bridge send --code {}", code);
-            })?;
-            eprintln!(
-                "已接收 {} 字节（{}{}）→ {}",
-                outcome.bytes,
-                outcome.header.kind,
-                outcome
-                    .header
-                    .name
-                    .map(|n| format!(": {}", n))
-                    .unwrap_or_default(),
-                outcome.destination
-            );
+            }
             Ok(())
         }
         Cmd::Send {
             code,
+            tap,
+            rssi,
             text,
             file,
+            dir,
+            clipboard,
             local,
             timeout,
             addr,
         } => {
+            let code = match (code, tap) {
+                (Some(c), false) => c,
+                (None, true) => {
+                    #[cfg(feature = "ble")]
+                    {
+                        agent_bridge::tap::read_code(rssi, Duration::from_secs(timeout))?
+                    }
+                    #[cfg(not(feature = "ble"))]
+                    bail!("--tap 需要 ble feature：cargo build --features ble")
+                }
+                _ => bail!("--code 和 --tap 必须二选一"),
+            };
             let addr = match addr {
                 Some(s) => Some(
                     s.parse::<std::net::SocketAddr>()
@@ -157,39 +222,76 @@ fn run() -> Result<()> {
                 ),
                 None => None,
             };
-            let opts = SendOptions {
-                code,
-                header: Header {
-                    kind: if file.is_some() { "file" } else { "text" }.into(),
-                    name: file
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .map(|n| n.to_string_lossy().into_owned()),
-                    size: file
-                        .as_ref()
-                        .and_then(|p| std::fs::metadata(p).ok())
-                        .map(|m| m.len()),
-                },
-                local_only: local,
-                discover_timeout: Duration::from_secs(timeout),
-                addr,
+            let mut header = Header {
+                kind: "text".into(),
+                name: None,
+                size: None,
             };
-            if let Some(text) = text {
-                send(&opts, &mut Cursor::new(text.into_bytes()))?;
+            let mut temp_tar: Option<PathBuf> = None;
+            let mut reader: Box<dyn Read> = if let Some(text) = text {
+                Box::new(Cursor::new(text.into_bytes()))
             } else if let Some(path) = file {
-                let mut f = File::open(&path)
-                    .with_context(|| format!("无法打开文件 {}", path.display()))?;
-                send(&opts, &mut f)?;
+                header.kind = "file".into();
+                header.name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                header.size = std::fs::metadata(&path).ok().map(|m| m.len());
+                Box::new(
+                    File::open(&path)
+                        .with_context(|| format!("无法打开文件 {}", path.display()))?,
+                )
+            } else if let Some(path) = dir {
+                let name = path
+                    .file_name()
+                    .context("--dir 路径没有目录名")?
+                    .to_string_lossy()
+                    .into_owned();
+                let tmp = std::env::temp_dir().join(format!(
+                    "agent-bridge-{}-{}.tar",
+                    std::process::id(),
+                    name
+                ));
+                let f = File::create(&tmp)?;
+                let mut builder = tar::Builder::new(f);
+                builder
+                    .append_dir_all(&name, &path)
+                    .with_context(|| format!("打包目录失败 {}", path.display()))?;
+                builder.into_inner()?;
+                header.kind = "dir".into();
+                header.name = Some(format!("{}.tar", name));
+                header.size = std::fs::metadata(&tmp).ok().map(|m| m.len());
+                temp_tar = Some(tmp.clone());
+                Box::new(File::open(&tmp)?)
+            } else if clipboard {
+                let text = arboard::Clipboard::new()
+                    .context("无法访问系统剪贴板")?
+                    .get_text()
+                    .context("剪贴板里没有文本")?;
+                if text.is_empty() {
+                    bail!("剪贴板为空");
+                }
+                Box::new(Cursor::new(text.into_bytes()))
             } else {
                 let mut input = Vec::new();
                 std::io::stdin()
                     .read_to_end(&mut input)
                     .context("读取标准输入失败")?;
                 if input.is_empty() {
-                    bail!("没有可发送的内容：用 --text、--file 或通过管道传入 stdin");
+                    bail!("没有可发送的内容：用 --text/--file/--dir/--clipboard 或管道传入 stdin");
                 }
-                send(&opts, &mut Cursor::new(input))?;
+                Box::new(Cursor::new(input))
+            };
+
+            let opts = SendOptions {
+                code,
+                header,
+                local_only: local,
+                discover_timeout: Duration::from_secs(timeout),
+                addr,
+            };
+            let result = send(&opts, reader.as_mut());
+            if let Some(tmp) = temp_tar {
+                let _ = std::fs::remove_file(tmp);
             }
+            result?;
             eprintln!("发送完成");
             Ok(())
         }

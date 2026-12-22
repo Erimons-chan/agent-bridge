@@ -54,9 +54,15 @@ fn abort_receiver(code: &str) {
         .join(".agent-bridge")
         .join("sessions")
         .join(format!("{}.json", fp));
-    let Ok(data) = std::fs::read(&path) else { return };
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) else { return };
-    let Some(port) = v.get("port").and_then(|p| p.as_u64()) else { return };
+    let Ok(data) = std::fs::read(&path) else {
+        return;
+    };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) else {
+        return;
+    };
+    let Some(port) = v.get("port").and_then(|p| p.as_u64()) else {
+        return;
+    };
     if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", port as u16)) {
         use std::io::Write;
         let _ = s.write_all(&[0xff, 0xff, 0xff, 0xff]);
@@ -134,9 +140,13 @@ fn main() -> anyhow::Result<()> {
                     match st {
                         Status::Code(c) => {
                             if let Some(t) = &tray {
-                                let _ = t.set_tooltip(Some(format!("配对码: {}（5 分钟内有效）", c)));
+                                let _ =
+                                    t.set_tooltip(Some(format!("配对码: {}（5 分钟内有效）", c)));
                             }
-                            notify(&format!("配对码: {}\n发送方: agent-bridge send --code {}", c, c));
+                            notify(&format!(
+                                "配对码: {}\n发送方: agent-bridge send --code {}",
+                                c, c
+                            ));
                             current_code = Some(c);
                         }
                         Status::Done(n) => {

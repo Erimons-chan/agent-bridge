@@ -69,15 +69,8 @@ impl MdnsGuard {
         let mut props = HashMap::new();
         props.insert("h".to_string(), fingerprint.to_string());
         props.insert("v".to_string(), "1".to_string());
-        let info = ServiceInfo::new(
-            SERVICE_TYPE,
-            fingerprint,
-            &host,
-            &ip,
-            port,
-            Some(props),
-        )
-        .context("cannot build mDNS service info")?;
+        let info = ServiceInfo::new(SERVICE_TYPE, fingerprint, &host, &ip, port, Some(props))
+            .context("cannot build mDNS service info")?;
         let fullname = info.get_fullname().to_string();
         daemon.register(info).context("mDNS register failed")?;
         Ok(Self { daemon, fullname })

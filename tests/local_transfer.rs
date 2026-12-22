@@ -32,6 +32,8 @@ fn run_transfer(payload: Vec<u8>, header: Header) -> Vec<u8> {
             ttl: Duration::from_secs(30),
             port: None,
             serial: None,
+            exec: None,
+            confirm: false,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
     });
@@ -53,7 +55,9 @@ fn run_transfer(payload: Vec<u8>, header: Header) -> Vec<u8> {
 
 #[test]
 fn text_roundtrip() {
-    let payload = "你好，来自另一个 AI 工具的输出 🚀\nline2".as_bytes().to_vec();
+    let payload = "你好，来自另一个 AI 工具的输出 🚀\nline2"
+        .as_bytes()
+        .to_vec();
     let received = run_transfer(
         payload.clone(),
         Header {
@@ -93,6 +97,8 @@ fn wrong_code_is_rejected() {
             ttl: Duration::from_secs(15),
             port: None,
             serial: None,
+            exec: None,
+            confirm: false,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap())
     });
@@ -100,7 +106,12 @@ fn wrong_code_is_rejected() {
     // Flip the number segment to make a valid-format but wrong code.
     let mut parts = real_code.split('-');
     let n: u32 = parts.next().unwrap().parse().unwrap();
-    let wrong = format!("{}-{}-{}", (n + 1) % 100, parts.next().unwrap(), parts.next().unwrap());
+    let wrong = format!(
+        "{}-{}-{}",
+        (n + 1) % 100,
+        parts.next().unwrap(),
+        parts.next().unwrap()
+    );
     let opts = SendOptions {
         code: wrong,
         header: Header {
@@ -148,6 +159,8 @@ fn direct_addr_transfer() {
             ttl: Duration::from_secs(15),
             port: Some(47321),
             serial: None,
+            exec: None,
+            confirm: false,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
     });
@@ -167,4 +180,84 @@ fn direct_addr_transfer() {
     handle.join().unwrap();
     assert_eq!(fs::read(&out_path).unwrap(), b"direct");
     let _ = fs::remove_file(&out_path);
+}
+
+#[test]
+fn exec_sink_roundtrip() {
+    let target = temp_path("exec");
+    let target_for_thread = target.clone();
+    let (tx, rx) = mpsc::channel::<String>();
+    let handle = thread::spawn(move || {
+        let opts = RecvOptions {
+            exec: Some(format!("cat > {}", target_for_thread.display())),
+            lan: false,
+            ttl: Duration::from_secs(15),
+            ..Default::default()
+        };
+        recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
+    });
+    let code = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let opts = SendOptions {
+        code,
+        header: Header {
+            kind: "text".into(),
+            name: None,
+            size: None,
+        },
+        local_only: true,
+        discover_timeout: Duration::from_secs(10),
+        addr: None,
+    };
+    send(&opts, &mut Cursor::new(b"piped".to_vec())).unwrap();
+    handle.join().unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"piped");
+    let _ = fs::remove_file(&target);
+}
+
+#[test]
+fn dir_roundtrip_auto_extract() {
+    // Build a source directory, tar it, send as kind=dir, receiver extracts.
+    let src = temp_path("srcdir");
+    fs::create_dir_all(src.join("sub")).unwrap();
+    fs::write(src.join("a.txt"), b"alpha").unwrap();
+    fs::write(src.join("sub/b.txt"), b"beta").unwrap();
+    let tar_path = temp_path("tar");
+    {
+        let f = fs::File::create(&tar_path).unwrap();
+        let mut b = tar::Builder::new(f);
+        b.append_dir_all("srcdir", &src).unwrap();
+        b.into_inner().unwrap();
+    }
+    let out_dir = temp_path("outdir");
+    let out_for_thread = out_dir.clone();
+    let (tx, rx) = mpsc::channel::<String>();
+    let handle = thread::spawn(move || {
+        let opts = RecvOptions {
+            out: Some(out_for_thread),
+            lan: false,
+            ttl: Duration::from_secs(15),
+            ..Default::default()
+        };
+        recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
+    });
+    let code = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let tar_bytes = fs::read(&tar_path).unwrap();
+    let opts = SendOptions {
+        code,
+        header: Header {
+            kind: "dir".into(),
+            name: Some("srcdir.tar".into()),
+            size: Some(tar_bytes.len() as u64),
+        },
+        local_only: true,
+        discover_timeout: Duration::from_secs(10),
+        addr: None,
+    };
+    send(&opts, &mut Cursor::new(tar_bytes)).unwrap();
+    handle.join().unwrap();
+    assert_eq!(fs::read(out_dir.join("srcdir/a.txt")).unwrap(), b"alpha");
+    assert_eq!(fs::read(out_dir.join("srcdir/sub/b.txt")).unwrap(), b"beta");
+    let _ = fs::remove_dir_all(&src);
+    let _ = fs::remove_dir_all(&out_dir);
+    let _ = fs::remove_file(&tar_path);
 }

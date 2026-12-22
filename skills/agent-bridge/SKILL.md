@@ -23,16 +23,21 @@ If neither exists, tell the user to build it:
 
 ## Send (default flow)
 
-1. Ask the user for the pairing code shown on the receiving side (format
-   `42-amber-fox`). Never guess a code.
-2. Send the content the user indicates (last output, a file, or selection):
+1. Get the pairing code: ask the user (format `42-amber-fox`), or use `--tap`
+   for hardware BLE tap-to-read (needs a dongle; never guess a code).
+2. Send the content the user indicates (last output, a file, a directory,
+   or the current clipboard):
 
 ```bash
-# text via stdin (quote heredoc-safe: write content to a temp file first if multiline)
+# text via stdin (write multiline content to a temp file first, then pipe)
 printf '%s' "$CONTENT" | agent-bridge send --code <code>
-# file
+# file / whole directory / current clipboard
 agent-bridge send --code <code> --file <path>
-# mDNS-blocked network: ask receiver for ip:port (recv --port 51234 prints it)
+agent-bridge send --code <code> --dir <path>
+agent-bridge send --code <code> --clipboard
+# hardware tap instead of a typed code
+agent-bridge send --tap --file <path>
+# mDNS-blocked network: ask receiver for ip:port (recv --port 51234)
 agent-bridge send --code <code> --addr <ip:port>
 ```
 
@@ -45,7 +50,10 @@ Run in background so the session stays usable, then surface the code:
 
 ```bash
 agent-bridge recv --clipboard --ttl 300   # content lands in system clipboard
-agent-bridge recv --out <path>            # or into a file
+agent-bridge recv --out <path>            # file; directory transfers auto-extract
+agent-bridge recv --exec "<cmd>"          # pipe straight into another program
+agent-bridge recv --confirm               # operator approves each transfer
+agent-bridge recv --count 5 --out <dir>   # team round-robin, fresh code per round
 ```
 
 Read the code from stderr and show it to the user prominently. After the

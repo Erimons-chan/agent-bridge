@@ -16,6 +16,8 @@ pub mod code;
 pub mod crypto;
 pub mod proto;
 pub mod rendezvous;
+#[cfg(feature = "ble")]
+pub mod tap;
 pub mod transfer;
 
 pub use transfer::{recv, send, RecvOptions, RecvOutcome, SendOptions};

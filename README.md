@@ -1,156 +1,241 @@
 # agent-bridge
 
-> 把一个 AI 工具的输出，安全地送到另一个工具 —— 本机跨工具、局域网跨电脑，未来支持蓝牙 / NFC「碰一下」。
+**Hand off any AI tool's output to any other tool — on one machine, across the LAN, or with a hardware tap.**
 
-**Rust 实现 · 单二进制 · 无服务器 · 无账号 · MIT 开源**
+[![CI](https://github.com/Erimons-chan/agent-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Erimons-chan/agent-bridge/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](https://www.rust-lang.org)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)]()
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)]()
 
-## 解决什么痛点
+English | [简体中文](README.zh-CN.md)
 
-- **小范围**：同一台电脑开了 Qoder、Trae 等多个 AI 工具，想把一个工具的输出直接给另一个，不想搞多智能体通信框架。
-- **大范围**：同事之间用不同电脑、不同工具，想互相传输出内容。
-- **硬件方向**：蓝牙 / WiFi / NFC「碰一下」拿到当前输出 —— 本质上传的是「配对码」，大内容走局域网。见 [docs/HARDWARE.md](docs/HARDWARE.md)。
+You run Qoder, Trae, Cursor, Claude Code side by side — or your team runs different tools on different machines. agent-bridge moves output between them with a **one-time pairing code**: no servers, no accounts, no IP addresses, no multi-agent framework. A single ~1 MB Rust binary, end-to-end encrypted, with a menu-bar bot, an installable AI skill, and ESP32 BLE/NFC "tap to transfer" support.
 
-## 核心模型：配对码
-
-接收方生成一个**一次性配对码**（如 `42-amber-fox`），发送方凭码投递：
-
+```mermaid
+flowchart LR
+    subgraph Machine A ["Sender (Qoder / colleague A)"]
+        T1[AI tool output] --> S["agent-bridge send"]
+        D1[BLE dongle] -. tap: read code .-> S
+    end
+    subgraph Machine B ["Receiver (Trae / colleague B)"]
+        R["agent-bridge recv"] --> C[Clipboard]
+        R --> F[File / directory]
+        R --> E["--exec: next program"]
+        D2[BLE dongle] -. advertise code .-> R
+    end
+    S == "SPAKE2 + ChaCha20-Poly1305<br/>local socket / LAN TCP" ==> R
+    R -. shows .-> CODE["one-time code<br/>42-amber-fox"]
+    CODE -. "typed / chat / QR / NFC / BLE" .-> S
 ```
-接收方 (Trae / 同事 B)                    发送方 (Qoder / 同事 A)
-─────────────────────                    ─────────────────────
-$ agent-bridge recv --clipboard          $ agent-bridge send --code 42-amber-fox --text "..."
-  配对码: 42-amber-fox                    # 或管道:  cat output.md | agent-bridge send --code 42-amber-fox
-  等待接收…                               # 或文件:  agent-bridge send --code 42-amber-fox --file report.pdf
-  ✓ 已写入剪贴板                          ✓ 发送完成
-```
 
-- 同机：通过本地注册文件自动发现，零配置。
-- 局域网：mDNS 自动发现，**广播的是码的指纹（SHA-256 前 8 字节），不是码本身**。
-- 不需要知道对方 IP，不需要服务器，不需要注册。
+## Features
 
-## 安装
+- **One-time pairing code** (`42-amber-fox`) — single-use, 5-minute TTL, 5 wrong attempts then abort
+- **Zero-config discovery** — same machine via local registry; LAN via mDNS (broadcasts only the code's *fingerprint*, never the code)
+- **End-to-end encryption** — SPAKE2 PAKE (short codes can't be brute-forced offline) + ChaCha20-Poly1305 with per-direction keys
+- **Any payload** — text, files (streamed, unlimited size), whole directories (auto tar/extract), clipboard-to-clipboard
+- **Any sink** — stdout pipe, file, system clipboard, or `--exec` straight into the next program
+- **Menu-bar bot** — one click: receive → clipboard → system notification (pure Rust, no web stack)
+- **Installable AI skill** — say "send this to my colleague, code is 42-amber-fox" inside Qoder / Claude Code
+- **Hardware tap** — ESP32 dongle advertises over BLE; `send --tap` reads the code at ~10–20 cm proximity; NFC tag support in firmware
+- **Network fallbacks** — `--addr ip:port` direct connect for mDNS-blocked corporate networks; works over Tailscale/ZeroTier
+
+## Install
 
 ```bash
-# 从源码（需要 Rust 1.75+）
-cargo install --path .
-
-# 或编译 release
-cargo build --release   # 产物: target/release/agent-bridge
+git clone https://github.com/Erimons-chan/agent-bridge.git
+cd agent-bridge
+./install.sh          # builds, installs to ~/.local/bin, installs skill, packages macOS .app
 ```
 
-## 用法
+Requires [Rust](https://rustup.rs) 1.75+. Manual alternative:
 
-### 接收 `recv`
+```bash
+cargo build --release --features tray,hardware,ble
+# binaries: target/release/agent-bridge, target/release/agent-bridge-tray
+```
 
-| 参数 | 说明 |
+On macOS the installer also produces `target/AgentBridge.app` — drag it to `/Applications` for a menu-bar icon (add to Login Items to keep it running).
+
+## Quick start (30 seconds)
+
+**Receiver** (Trae side, or any terminal):
+
+```bash
+agent-bridge recv --clipboard
+#   Pairing code:  42-amber-fox
+#   Valid 300s · single-use · local + LAN · waiting…
+```
+
+**Sender** (Qoder side):
+
+```bash
+echo "refactor suggestion: ..." | agent-bridge send --code 42-amber-fox
+```
+
+Content lands in the receiver's clipboard — paste into the target tool. Done.
+
+## Usage
+
+### `recv` — receive side
+
+| Flag | Effect |
 |---|---|
-| （默认） | 内容输出到 stdout，可接管道 |
-| `--out <file>` | 写入文件 |
-| `--clipboard` | 写入系统剪贴板（UTF-8 文本），直接去另一个工具里粘贴 |
-| `--no-lan` | 仅本机接收，关闭局域网广播 |
-| `--ttl <secs>` | 配对码有效期，默认 300 秒 |
-| `--qr` | 终端显示配对码二维码，手机扫码取码 |
-| `--port <port>` | 固定监听端口（配合 `send --addr` 直连） |
-| `--serial <dev>` | 把码写入硬件 dongle 串口（需 `--features hardware`） |
+| *(default)* | payload → stdout (pipeable) |
+| `--out <path>` | write file; for directory transfers, extract into this directory |
+| `--clipboard` | write system clipboard (UTF-8 text) |
+| `--exec <cmd>` | pipe payload into `sh -c <cmd>` stdin |
+| `--confirm` | operator approves each transfer (shows source + metadata) |
+| `--count <n>` | receive n rounds, fresh code each round |
+| `--qr` | render scannable QR of the code in the terminal |
+| `--no-lan` | local-only, disable mDNS |
+| `--port <p>` | fixed listen port (pair with `send --addr`) |
+| `--ttl <secs>` | code lifetime (default 300) |
+| `--serial <dev>` | write code to hardware dongle (feature `hardware`) |
 
-### 发送 `send`
+### `send` — sender side
 
-| 参数 | 说明 |
+| Flag | Effect |
 |---|---|
-| `--code <code>` | 必填，接收方显示的配对码（大小写、空格、`-` 均可容错） |
-| `--text <text>` | 直接发送文本 |
-| `--file <path>` | 流式发送文件，不限大小 |
-| （默认） | 从 stdin 读取 |
-| `--local` | 只在本机查找接收方 |
-| `--timeout <secs>` | 查找接收方超时，默认 15 秒 |
-| `--addr <ip:port>` | 跳过自动发现直连（mDNS 被禁的公司网络兜底） |
+| `--code <code>` | pairing code (case/space tolerant) |
+| `--tap` | **hardware tap**: BLE-scan nearby dongle, read code at proximity (feature `ble`) |
+| `--rssi <dBm>` | tap proximity threshold (default −55 ≈ 10–20 cm) |
+| `--text <t>` / `--file <p>` / `--dir <p>` / `--clipboard` | payload source (default: stdin) |
+| `--addr <ip:port>` | skip discovery, direct connect |
+| `--local` | same-machine only |
+| `--timeout <secs>` | discovery timeout (default 15) |
 
-### 典型场景
+### Recipes
 
 ```bash
-# 场景 1：本机 Qoder → Trae（Trae 侧先 recv --clipboard，Qoder 侧管道发送）
-echo "重构建议：..." | agent-bridge send --code 42-amber-fox
+# clipboard → clipboard across machines (copy in tool A, paste in tool B)
+agent-bridge recv --clipboard                          # machine B
+agent-bridge send --code 42-amber-fox --clipboard      # machine A
 
-# 场景 2：同事之间传文件（同一局域网）
-# 同事 B:
-agent-bridge recv --out ./from-alice.zip
-# 同事 A:
-agent-bridge send --code 7-coral-fox --file ./build.zip
+# whole project directory
+agent-bridge recv --out ./incoming                     # B: auto-extracts
+agent-bridge send --code 42-amber-fox --dir ./src      # A
 
-# 场景 3：接收后直接进管道给另一个程序
-agent-bridge recv --no-lan | another-tool --stdin
+# automation: received output goes straight into another program
+agent-bridge recv --exec "jq .action"
+
+# paranoid mode: approve every incoming transfer
+agent-bridge recv --clipboard --confirm
+
+# team round-robin: 5 colleagues send one after another
+agent-bridge recv --out ./inbox --count 5
+
+# corporate network blocks mDNS
+agent-bridge recv --port 51234                         # B: tell A your IP
+agent-bridge send --code 42-amber-fox --addr 10.0.0.5:51234
+
+# hardware tap (dongle on B, built-in BLE on A)
+agent-bridge recv --clipboard --serial /dev/cu.usbmodem1101   # B
+agent-bridge send --tap --clipboard                           # A: bring close, tap
 ```
 
-## 安全设计
+Shell completions: `agent-bridge completions zsh > _agent-bridge` (bash/zsh/fish/elvish/powershell).
 
-| 威胁 | 对策 |
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant S as Sender
+    participant D as Discovery (registry / mDNS)
+    participant R as Receiver
+    R->>R: generate code 42-amber-fox
+    R->>D: publish SHA-256 fingerprint (never the code)
+    R-->>S: code via human / chat / QR / NFC / BLE tap
+    S->>D: lookup fingerprint of typed code
+    D-->>S: receiver address
+    S->>R: TCP connect + SPAKE2 message
+    R-->>S: SPAKE2 message
+    Note over S,R: both derive session keys — wrong code ⇒ different keys
+    S->>R: encrypted confirm
+    R-->>S: status 1 (authenticated)
+    S->>R: encrypted header + 1 MiB chunks + EOF + SHA-256
+    R-->>S: encrypted ack (after checksum + size verify)
+    R->>R: sink payload, tear down code (single-use)
+```
+
+### Security model
+
+| Threat | Mitigation |
 |---|---|
-| 短码被离线暴力破解 | **SPAKE2** 口令认证密钥交换：码不落地传输，抓包无法离线穷举 |
-| 在线猜码 | 接收方最多容忍 **5 次**错误尝试，随后中止；码 5 分钟过期、一次性使用 |
-| 局域网窃听 | 全部载荷 **ChaCha20-Poly1305** 端到端加密，双向独立密钥 + 计数器 nonce |
-| mDNS 广播泄露码 | 只广播码的 SHA-256 指纹，无法反推出码 |
-| 数据损坏 / 篡改 | AEAD 认证 + 整体 SHA-256 校验 + 长度校验 |
-| 中间人 | SPAKE2 本身抗 MITM：不知道码的第三方无法参与密钥协商 |
+| Offline brute force of short code | SPAKE2 PAKE — code never crosses the wire; captured traffic yields nothing to crack |
+| Online guessing | ≤5 wrong attempts per code, then abort; 5-min TTL; single use |
+| LAN eavesdropping | ChaCha20-Poly1305 AEAD, independent per-direction keys, counter nonces |
+| Discovery leakage | mDNS/BLE advertise only a SHA-256 fingerprint of the code |
+| Tampering / corruption | AEAD tags + whole-payload SHA-256 + declared-size check |
+| Man-in-the-middle | SPAKE2 is MITM-resistant without the code |
+| Malicious sender / phishing | `--confirm` shows source address + metadata before accepting |
 
-码空间约 22.6 bit（100 × 256 词 × 256 词），配合在线次数限制与短有效期，安全模型与 magic-wormhole 同类。
+Code space ≈ 22.6 bits (100 × 256 words × 256 words) — same security class as magic-wormhole, given the online limits.
 
-## 协议（v1）
-
-```
-TCP 连接
- ├─ 帧: SPAKE2 消息（发送方 → 接收方 → 发送方）
- ├─ 帧: 加密确认字（发送方）→ 明文状态字节 0/1（接收方）
- ├─ 帧: 加密 JSON 头 {kind, name, size}
- ├─ 帧×N: 加密数据块（≤1 MiB）
- ├─ 帧: 加密空帧（EOF）
- ├─ 帧: 加密 SHA-256 摘要
- └─ 帧: 加密 ack
-```
-
-帧格式：`u32 BE 长度 + 字节`。发现层（本地注册文件 / mDNS）与传输层解耦，蓝牙 / NFC 只需替换「码的载体」，见硬件设计文档。
-
-## 托盘小 bot（菜单栏应用）
-
-接收端彻底告别终端：一键「开始接收 → 剪贴板」，收到内容弹系统通知。
+## Menu-bar bot
 
 ```bash
-cargo build --release --features tray
-./target/release/agent-bridge-tray
+agent-bridge-tray        # or open target/AgentBridge.app on macOS
 ```
 
-纯 Rust（tao + tray-icon），macOS / Windows / Linux，复用同一加密核心。
+Menu: **Start receiving → clipboard** / Stop / Quit. Incoming content triggers a system notification; the pairing code appears in the tooltip and a notification. Pure Rust (`tao` + `tray-icon`), macOS / Windows / Linux.
 
-## Skill（AI 工具内直接调用）
+## AI skill
 
-`skills/agent-bridge/` 是可安装的 Qoder / Claude Code skill：
+`skills/agent-bridge/` installs into Qoder (`~/.qoder-cn/skills/`) or Claude Code (`~/.claude/skills/`) — `install.sh` does it for you. Then inside the conversation: *"send this output to my colleague, the code is 42-amber-fox"* just works.
+
+## Hardware: tap to transfer
+
+**The tap carries the code (~15 bytes); bulk content travels over WiFi/LAN.** See [docs/HARDWARE.md](docs/HARDWARE.md) and [firmware/](firmware/).
+
+| Tier | Hardware | Cost | Status |
+|---|---|---|---|
+| 0 | QR on screen (`recv --qr`), phone scans | $0 | ✅ shipped |
+| 1 | Phone NFC reads NTAG sticker written by dongle | ~$0.5/tag | 🔧 firmware ready |
+| 2 | ESP32-C3 dongle: BLE advertise + `send --tap` | ~$3/board | ✅ host side shipped, firmware skeleton |
+| 3 | ESP32 + PN532: dynamic NFC tag rewriting | ~$5 extra | 🔧 firmware skeleton |
 
 ```bash
-cp -R skills/agent-bridge ~/.qoder-cn/skills/     # Qoder 用户级
-cp -R skills/agent-bridge ~/.claude/skills/       # Claude Code
+# receiver machine: dongle plugged in, firmware flashed (firmware/README.md)
+agent-bridge recv --clipboard --serial /dev/cu.usbmodem1101
+# sender machine: bring laptops/dongles close (~10-20 cm)
+agent-bridge send --tap --file report.pdf
 ```
 
-之后在对话里说「把这段输出发给同事，码是 42-amber-fox」即可自动调用。
+## Scenarios
 
-## 硬件「碰一下」
+Full matrix — local cross-tool, LAN teammates, restricted networks, overlay networks (Tailscale), mobile/QR, NFC/BLE tap, air-gapped, CI handoff, team rounds — in [docs/SCENARIOS.md](docs/SCENARIOS.md).
 
-见 [docs/HARDWARE.md](docs/HARDWARE.md) 与 [firmware/](firmware/)：
-ESP32 dongle 固件骨架（BLE 广播 + NFC 写码），`recv --serial` 已预留主机侧钩子。
-路线：二维码（0 元）→ 手机 NFC → 自带 BLE → 专用 dongle。
+## FAQ
 
-## 路线图
+- **"receiver not found"** — code expired/typo, receiver not running, or mDNS blocked → use `--addr`.
+- **Different subnets / internet?** — not natively yet; use Tailscale/ZeroTier + `--addr` today, a relay server is on the roadmap (payload stays E2E encrypted).
+- **Huge files?** — streamed in 1 MiB encrypted chunks with progress; no size limit, no full buffering.
+- **Is the clipboard safe?** — content is encrypted in transit; the clipboard itself is as private as your OS session. Use `--out` for sensitive material.
 
-- [x] v0.1 本机 + 局域网，配对码安全传输（文本 / 文件 / 剪贴板）
-- [x] v0.2 二维码显示、`--addr` 直连兜底、托盘小 bot、可安装 skill、硬件串口钩子
-- [ ] v0.3 BLE 外设模式：硬件「碰一下」传码（ESP32 固件已出骨架）
-- [ ] v0.4 NFC NDEF 动态写码；WiFi Direct / 热点兜底（无共同局域网时）
-- [ ] 跨网段中继服务器（可选，内容仍端到端加密）
+## Roadmap
 
-## 开发
+- [x] v0.1 core: local + LAN, code-based encrypted transfer
+- [x] v0.2 QR, `--addr`, tray bot, skill, dongle serial hook
+- [x] v0.3 clipboard→clipboard, directories, `--exec`, `--confirm`, `--count`, progress, BLE `--tap`, completions, CI
+- [ ] v0.4 NFC dynamic tags on real hardware, built-in-BLE peripheral mode
+- [ ] v0.5 optional relay for cross-internet (E2E encrypted), one-to-many broadcast
+- [ ] packaged releases (Homebrew / winget / .deb)
+
+## Development
 
 ```bash
-cargo test        # 单元 + 端到端测试（真实 TCP 回环）
-cargo clippy
+cargo test                              # 17 tests: unit + real-TCP end-to-end
+cargo test --features hardware,tray,ble
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
 ```
 
-## 许可证
+Architecture: `code` (pairing codes) · `crypto` (SPAKE2 + AEAD channel) · `proto` (framing) · `rendezvous` (discovery) · `transfer` (pipeline) · `tap` (BLE) — discovery and transport are decoupled so new code carriers (NFC, QR, relay) plug in without touching the encrypted core.
+
+Cross-machine transfer is verified in CI-style Docker simulation (two isolated Linux containers + macOS host, see `scripts/docker-sim.sh`).
+
+## License
 
 [MIT](LICENSE) © 2026 Erimons-chan

@@ -1,6 +1,6 @@
 [package]
 name = "agent-bridge"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 description = "Pairing-code based secure output transfer between AI tools, locally and over LAN"
 license = "MIT"
@@ -27,12 +27,15 @@ required-features = ["tray"]
 default = []
 tray = ["dep:tray-icon", "dep:tao", "dep:notify-rust"]
 hardware = ["dep:serialport"]
+ble = ["dep:btleplug", "dep:tokio", "dep:uuid"]
 
 [dependencies]
 anyhow = "1"
 arboard = "3"
+btleplug = { version = "0.11", optional = true }
 chacha20poly1305 = "0.10"
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 dirs = "5"
 hex = "0.4"
 hkdf = "0.12"
@@ -45,8 +48,11 @@ serde_json = "1"
 serialport = { version = "4", optional = true }
 sha2 = "0.10"
 spake2 = "0.4"
+tar = "0.4"
 tao = { version = "0.34", optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
 tray-icon = { version = "0.21", optional = true }
+uuid = { version = "1", optional = true }
 
 [profile.release]
 lto = true

@@ -1,0 +1,54 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: agent-bridge-linux-x86_64
+            features: hardware,ble
+            bins: agent-bridge
+          - os: macos-latest
+            artifact: agent-bridge-macos-arm64
+            features: tray,hardware,ble
+            bins: agent-bridge agent-bridge-tray
+          - os: windows-latest
+            artifact: agent-bridge-windows-x86_64
+            features: tray,hardware,ble
+            bins: agent-bridge agent-bridge-tray
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux system deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
+      - run: cargo build --release --features ${{ matrix.features }}
+      - name: Package (unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist
+          for b in ${{ matrix.bins }}; do cp target/release/$b dist/; done
+          tar czf ${{ matrix.artifact }}.tar.gz -C dist .
+      - name: Package (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          foreach ($b in "${{ matrix.bins }}".Split(" ")) { Copy-Item "target/release/$b.exe" dist/ }
+          Compress-Archive -Path dist/* -DestinationPath "${{ matrix.artifact }}.zip"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ matrix.artifact }}.tar.gz
+            ${{ matrix.artifact }}.zip
+          fail_on_unmatched_files: false

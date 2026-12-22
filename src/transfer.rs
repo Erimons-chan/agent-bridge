@@ -3,7 +3,7 @@
 // Created: 2026-12-22
 
 //! One-shot encrypted transfer: receiver advertises a pairing code, sender
-//! delivers a payload (text or file) over a SPAKE2-authenticated channel.
+//! delivers a payload (text, file, or directory tar) over a SPAKE2 channel.
 
 use crate::code;
 use crate::crypto::{self, SecureChannel, CONFIRM_MAGIC};
@@ -15,11 +15,13 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_AUTH_FAILURES: u32 = 5;
+const MIB: u64 = 1024 * 1024;
 
 pub struct RecvOptions {
     pub out: Option<PathBuf>,
@@ -30,6 +32,10 @@ pub struct RecvOptions {
     pub port: Option<u16>,
     /// Serial device of a hardware dongle; the code is written to it.
     pub serial: Option<String>,
+    /// Pipe the payload into `sh -c <cmd>` stdin.
+    pub exec: Option<String>,
+    /// Ask the operator to accept each incoming transfer.
+    pub confirm: bool,
 }
 
 impl Default for RecvOptions {
@@ -41,6 +47,8 @@ impl Default for RecvOptions {
             ttl: Duration::from_secs(300),
             port: None,
             serial: None,
+            exec: None,
+            confirm: false,
         }
     }
 }
@@ -58,6 +66,16 @@ pub struct SendOptions {
     pub discover_timeout: Duration,
     /// Skip discovery and connect directly (mDNS-blocked networks).
     pub addr: Option<std::net::SocketAddr>,
+}
+
+enum AuthError {
+    WrongCode,
+    Rejected,
+    Other(anyhow::Error),
+}
+
+fn wrap<E: Into<anyhow::Error>>(e: E) -> AuthError {
+    AuthError::Other(e.into())
 }
 
 #[cfg(feature = "hardware")]
@@ -84,20 +102,12 @@ impl Drop for SerialGuard {
     }
 }
 
-enum AuthError {
-    WrongCode,
-    Other(anyhow::Error),
-}
-
-fn wrap<E: Into<anyhow::Error>>(e: E) -> AuthError {
-    AuthError::Other(e.into())
-}
-
 /// Wait for one sender, receive the payload, then return. The code is
 /// single-use: the listener, registry entry and mDNS service are torn down.
 pub fn recv(opts: &RecvOptions, on_code: impl FnOnce(&str)) -> Result<RecvOutcome> {
-    if opts.out.is_some() && opts.clipboard {
-        bail!("--out 和 --clipboard 不能同时使用");
+    let sinks = opts.out.is_some() as u8 + opts.clipboard as u8 + opts.exec.is_some() as u8;
+    if sinks > 1 {
+        bail!("--out、--clipboard、--exec 只能选一个");
     }
     let code = code::generate();
     let fp = code::fingerprint(&code);
@@ -144,6 +154,7 @@ pub fn recv(opts: &RecvOptions, on_code: impl FnOnce(&str)) -> Result<RecvOutcom
                             bail!("连续 {} 次配对码错误，已中止接收", failures);
                         }
                     }
+                    Err(AuthError::Rejected) => {}
                     Err(AuthError::Other(e)) => return Err(e),
                 }
             }
@@ -180,20 +191,78 @@ fn receive_one(
         return Err(AuthError::WrongCode);
     }
 
-    let header: Header = serde_json::from_slice(&channel.open(&proto::read_frame(stream).map_err(wrap)?).map_err(wrap)?)
-        .map_err(wrap)?;
+    let header: Header = serde_json::from_slice(
+        &channel
+            .open(&proto::read_frame(stream).map_err(wrap)?)
+            .map_err(wrap)?,
+    )
+    .map_err(wrap)?;
 
-    let mut hasher = Sha256::new();
-    let mut total = 0u64;
+    if opts.confirm {
+        let peer = stream
+            .peer_addr()
+            .map(|a| a.to_string())
+            .unwrap_or_else(|_| "unknown".into());
+        eprintln!("\n来自 {} 的传输请求:", peer);
+        eprintln!(
+            "  类型={} 名称={:?} 大小={:?}",
+            header.kind, header.name, header.size
+        );
+        eprint!("接受吗? [y/N] ");
+        let _ = std::io::stderr().flush();
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer).map_err(wrap)?;
+        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+            // Drain the payload so the sender gets a clean rejection ack.
+            loop {
+                let ct = proto::read_frame(stream).map_err(wrap)?;
+                if channel.open(&ct).map_err(wrap)?.is_empty() {
+                    break;
+                }
+            }
+            let _ = proto::read_frame(stream);
+            let _ = proto::write_frame(
+                stream,
+                &channel.seal(b"rejected-by-receiver").map_err(wrap)?,
+            );
+            return Err(AuthError::Rejected);
+        }
+    }
+
+    let mut child: Option<std::process::Child> = None;
+    let mut dir_temp: Option<PathBuf> = None;
     let mut clipboard_buf: Vec<u8> = Vec::new();
     let mut sink: Box<dyn Write> = if opts.clipboard {
+        if header.kind == "dir" {
+            return Err(Other(anyhow::anyhow!("目录传输不支持 --clipboard")));
+        }
         Box::new(&mut clipboard_buf)
+    } else if let Some(cmd) = &opts.exec {
+        let mut c = Command::new("sh")
+            .arg("-c")
+            .arg(cmd)
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(wrap)?;
+        let stdin = c.stdin.take().expect("piped stdin");
+        child = Some(c);
+        Box::new(stdin)
     } else if let Some(path) = &opts.out {
-        Box::new(File::create(path).map_err(wrap)?)
+        if header.kind == "dir" {
+            std::fs::create_dir_all(path).map_err(wrap)?;
+            let tmp = path.join(format!(".agent-bridge-incoming-{}.tar", std::process::id()));
+            dir_temp = Some(tmp.clone());
+            Box::new(File::create(tmp).map_err(wrap)?)
+        } else {
+            Box::new(File::create(path).map_err(wrap)?)
+        }
     } else {
         Box::new(std::io::stdout().lock())
     };
 
+    let mut hasher = Sha256::new();
+    let mut total = 0u64;
+    let mut showed_progress = false;
     loop {
         let ct = proto::read_frame(stream).map_err(wrap)?;
         let chunk = channel.open(&ct).map_err(wrap)?;
@@ -203,9 +272,16 @@ fn receive_one(
         hasher.update(&chunk);
         total += chunk.len() as u64;
         sink.write_all(&chunk).map_err(wrap)?;
+        if total >= MIB {
+            eprint!("\r  已接收 {} MiB", total / MIB);
+            showed_progress = true;
+        }
     }
     sink.flush().map_err(wrap)?;
     drop(sink);
+    if showed_progress {
+        eprintln!();
+    }
 
     let digest_ct = proto::read_frame(stream).map_err(wrap)?;
     let digest = String::from_utf8(channel.open(&digest_ct).map_err(wrap)?).map_err(wrap)?;
@@ -230,8 +306,23 @@ fn receive_one(
             .set_text(text)
             .map_err(wrap)?;
         "clipboard".to_string()
+    } else if let Some(cmd) = &opts.exec {
+        if let Some(c) = child.as_mut() {
+            let status = c.wait().map_err(wrap)?;
+            if !status.success() {
+                return Err(Other(anyhow::anyhow!("--exec 命令退出码异常: {}", status)));
+            }
+        }
+        format!("exec: {}", cmd)
     } else if let Some(path) = &opts.out {
-        path.display().to_string()
+        if let Some(tmp) = dir_temp {
+            let f = File::open(&tmp).map_err(wrap)?;
+            tar::Archive::new(f).unpack(path).map_err(wrap)?;
+            let _ = std::fs::remove_file(&tmp);
+            format!("{} (目录已解包)", path.display())
+        } else {
+            path.display().to_string()
+        }
     } else {
         "stdout".to_string()
     };
@@ -276,13 +367,23 @@ pub fn send(opts: &SendOptions, reader: &mut dyn Read) -> Result<()> {
 
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; CHUNK_SIZE];
+    let mut sent = 0u64;
+    let mut showed_progress = false;
     loop {
         let n = reader.read(&mut buf)?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
+        sent += n as u64;
         proto::write_frame(&mut stream, &channel.seal(&buf[..n])?)?;
+        if sent >= MIB {
+            eprint!("\r  已发送 {} MiB", sent / MIB);
+            showed_progress = true;
+        }
+    }
+    if showed_progress {
+        eprintln!();
     }
     proto::write_frame(&mut stream, &channel.seal(b"")?)?;
     proto::write_frame(
