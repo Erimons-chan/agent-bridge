@@ -16,10 +16,12 @@ jobs:
             artifact: agent-bridge-linux-x86_64
             features: hardware,ble
             bins: agent-bridge
-          - os: macos-latest
+          - os: macos-15-intel
             artifact: agent-bridge-macos-arm64
             features: tray,hardware,ble
             bins: agent-bridge agent-bridge-tray
+            rust_target: aarch64-apple-darwin
+            target_flag: --target aarch64-apple-darwin
           - os: windows-latest
             artifact: agent-bridge-windows-x86_64
             features: tray,hardware,ble
@@ -28,16 +30,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux system deps
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev pkg-config
-      - run: cargo build --release --features ${{ matrix.features }}
+      - run: cargo build --release --features ${{ matrix.features }} ${{ matrix.target_flag }}
       - name: Package (unix)
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist
-          for b in ${{ matrix.bins }}; do cp target/release/$b dist/; done
+          for b in ${{ matrix.bins }}; do cp target/${{ matrix.rust_target }}/release/$b dist/; done
           tar czf ${{ matrix.artifact }}.tar.gz -C dist .
       - name: Package (windows)
         if: runner.os == 'Windows'
