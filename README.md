@@ -86,7 +86,7 @@ Content lands in the receiver's clipboard — paste into the target tool. Done.
 | *(default)* | payload → stdout (pipeable) |
 | `--out <path>` | write file; for directory transfers, extract into this directory |
 | `--clipboard` | write system clipboard (UTF-8 text) |
-| `--exec <cmd>` | pipe payload into `sh -c <cmd>` stdin |
+| `--exec <cmd>` | pipe payload into a shell command's stdin (`sh -c` on Unix, `cmd /C` on Windows) |
 | `--confirm` | operator approves each transfer (shows source + metadata) |
 | `--count <n>` | receive n rounds, fresh code each round |
 | `--qr` | render scannable QR of the code in the terminal |

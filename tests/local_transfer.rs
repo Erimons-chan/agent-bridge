@@ -190,6 +190,7 @@ fn direct_addr_transfer() {
 }
 
 #[test]
+#[cfg(unix)]
 fn exec_sink_roundtrip() {
     let target = temp_path("exec");
     let target_for_thread = target.clone();

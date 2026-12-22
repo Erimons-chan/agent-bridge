@@ -32,7 +32,7 @@ enum Cmd {
         /// 写入系统剪贴板（仅限 UTF-8 文本）
         #[arg(long)]
         clipboard: bool,
-        /// 把内容 pipe 给 sh -c <cmd> 的 stdin（自动化）
+        /// 把内容 pipe 给 shell 命令的 stdin（Unix: sh -c，Windows: cmd /C）
         #[arg(long)]
         exec: Option<String>,
         /// 仅本机接收，关闭局域网 mDNS 广播

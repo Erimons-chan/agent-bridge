@@ -286,8 +286,16 @@ fn receive_one(
         }
         Box::new(&mut clipboard_buf)
     } else if let Some(cmd) = &opts.exec {
+        #[cfg(unix)]
         let mut c = Command::new("sh")
             .arg("-c")
+            .arg(cmd)
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(wrap)?;
+        #[cfg(windows)]
+        let mut c = Command::new("cmd")
+            .arg("/C")
             .arg(cmd)
             .stdin(Stdio::piped())
             .spawn()
