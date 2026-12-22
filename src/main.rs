@@ -211,7 +211,10 @@ fn run() -> Result<()> {
                         agent_bridge::tap::read_code(rssi, Duration::from_secs(timeout))?
                     }
                     #[cfg(not(feature = "ble"))]
-                    bail!("--tap 需要 ble feature：cargo build --features ble")
+                    {
+                        let _ = rssi;
+                        bail!("--tap 需要 ble feature：cargo build --features ble")
+                    }
                 }
                 _ => bail!("--code 和 --tap 必须二选一"),
             };
