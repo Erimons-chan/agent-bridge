@@ -60,7 +60,7 @@
 | F1 | 两台电脑靠近碰传（dongle） | B: `recv --serial`；A: `send --tap` | ✅ 主机侧 / 🔧 dongle |
 | F2 | 手机碰 NFC 标签取码 | dongle 写 NDEF，手机读 | 🔧 |
 | F3 | 工位固定标签（静态指纹） | 标签存指纹+地址，连接后取码 | 🔧 |
-| F4 | 无 dongle，电脑自带 BLE 互碰 | 外设模式（macOS/Win API 限制待解） | 📋 v0.4 |
+| F4 | 无 dongle，电脑自带 BLE 互碰 | B: `recv --ble`；A: `send --tap`（macOS/Windows/Linux，`ble` feature） | ✅ 已发布 |
 | F5 | 碰一下 + 接收方确认 | `--tap` + `recv --confirm` | ✅ |
 
 ## G. 隔离 / 离线环境

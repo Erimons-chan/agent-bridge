@@ -48,14 +48,14 @@ Characteristic「meta」:
 ### 硬件参考
 
 - **ESP32-C3 / ESP32-S3**（~15 元）：USB 插电脑，跑 BLE Peripheral，串口接收 `recv` 进程写入的码。
-- 电脑自带 BLE 时可直接用系统 API（macOS CoreBluetooth / Windows WinRT / Linux BlueZ），无需外设。
+- 电脑自带 BLE 时可直接用系统 API（macOS CoreBluetooth / Windows WinRT / Linux BlueZ），无需外设。**✅ 已实现：`recv --ble`（v0.4，`ble` feature），三平台外设模式，`send --tap` 直接读码。**
 - Rust 侧候选库：`btleplug`（Central，跨平台）、`bluer`（Linux Peripheral）。
 
 ### 流程
 
 ```
 B: agent-bridge recv --ble
-   → 生成码 → 写 GATT code 特征 → 开始广播指纹
+   → 生成码 → 写 GATT code 特征 → 开始广播（名字 agent-bridge；dongle 另带指纹厂商数据）
 A: agent-bridge send --tap
    → 扫描 → RSSI 判定「碰」→ 读 code 特征 → 走现有 LAN 加密传输
 ```
