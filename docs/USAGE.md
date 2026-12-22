@@ -22,7 +22,16 @@ mkdir -p ~/.local/bin && mv agent-bridge agent-bridge-tray ~/.local/bin/
 agent-bridge --version    # 验证：应输出 agent-bridge 0.4.0
 ```
 
-**方式二：源码一键安装（macOS/Linux）**
+**方式二：cargo install（已发布到 crates.io，需 Rust）**
+
+```bash
+cargo install agent-bridge-cli                                # 核心：本机/局域网/中继/广播
+cargo install agent-bridge-cli --features tray,hardware,ble   # 全功能：+ 菜单栏 bot、dongle、碰一下
+```
+
+包名是 `agent-bridge-cli`，装好的命令仍是 `agent-bridge`（全功能版另有 `agent-bridge-tray`），自动进入 `~/.cargo/bin`（确保它在 PATH 里）。
+
+**方式三：源码一键安装（macOS/Linux）**
 
 ```bash
 git clone https://github.com/Erimons-chan/agent-bridge.git
@@ -30,7 +39,7 @@ cd agent-bridge
 ./install.sh    # 编译 + 装到 ~/.local/bin + 安装 AI skill + 打包 macOS 菜单栏 .app
 ```
 
-**方式三：cargo 构建**
+**方式四：cargo 构建**
 
 ```bash
 cargo build --release                          # 基础版（本机/局域网/中继/广播）

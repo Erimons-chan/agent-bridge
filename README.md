@@ -55,6 +55,13 @@ sudo dpkg -i agent-bridge-linux-x86_64.deb
 
 Homebrew formula and winget manifests live in [packaging/](packaging/) (tap publication / winget-pkgs submission pending).
 
+**Via cargo** (published on [crates.io](https://crates.io/crates/agent-bridge-cli); the installed command is still `agent-bridge`):
+
+```bash
+cargo install agent-bridge-cli                                # core: local / LAN / relay / broadcast
+cargo install agent-bridge-cli --features tray,hardware,ble   # + menu-bar bot, dongle serial, tap
+```
+
 **From source:**
 
 ```bash

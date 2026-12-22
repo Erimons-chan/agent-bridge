@@ -54,6 +54,13 @@ sudo dpkg -i agent-bridge-linux-x86_64.deb
 
 Homebrew formula 与 winget 清单已备好在 [packaging/](packaging/)（tap 仓库发布 / winget-pkgs 提交待办）。
 
+**cargo 安装**（已发布到 [crates.io](https://crates.io/crates/agent-bridge-cli)；包名是 agent-bridge-cli，装好的命令仍是 `agent-bridge`）：
+
+```bash
+cargo install agent-bridge-cli                                # 核心：本机/局域网/中继/广播
+cargo install agent-bridge-cli --features tray,hardware,ble   # + 菜单栏 bot、dongle 串口、碰一下
+```
+
 **源码安装：**
 
 ```bash
