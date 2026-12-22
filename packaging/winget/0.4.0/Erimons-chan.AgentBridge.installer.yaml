@@ -10,6 +10,6 @@ NestedInstallerFiles:
 Installers:
 - Architecture: x64
   InstallerUrl: https://github.com/Erimons-chan/agent-bridge/releases/download/v0.4.0/agent-bridge-windows-x86_64.zip
-  InstallerSha256: REPLACE_WITH_RELEASE_SHA256
+  InstallerSha256: E72A2F59D27E7608DEB55E1843B40AB48B99EA749AE6618E631FC5B50248D5B8
 ManifestType: installer
 ManifestVersion: 1.6.0
