@@ -39,6 +39,7 @@ flowchart LR
 - **可安装 AI skill**：在 Qoder / Claude Code 里说「把输出发给同事，码是 xxx」即可
 - **硬件碰传**：ESP32 dongle BLE 广播，`send --tap` 靠近 10-20cm 自动读码；固件支持 NFC 写标签
 - **网络兜底**：`--addr ip:port` 直连（mDNS 被禁的公司网络）；Tailscale/ZeroTier 可用
+- **可选审计日志**：`recv/send --log` 只记元数据，`agent-bridge history` 回看（不记配对码与内容）
 
 ## 安装
 
@@ -94,6 +95,18 @@ agent-bridge send --tap --clipboard                           # A 靠近即传
 
 完整参数表见 [英文 README](README.md#usage)，全场景矩阵见 [docs/SCENARIOS.md](docs/SCENARIOS.md)。
 
+## 传输历史（可选）
+
+默认不记录。任一端加 `--log`，每次事件往 `~/.agent-bridge/history.jsonl` 追加一行 JSON：
+
+```bash
+agent-bridge recv --clipboard --log                      # B
+agent-bridge send --code 42-amber-fox --text "..." --log # A
+agent-bridge history                                     # 最近 20 条；-n 50 更多
+```
+
+只记**元数据**：UTC 时间、方向、码指纹（**绝不记码本身**）、类型/名称/大小、对端地址、内容 SHA-256、去处、结果（`ok` / `rejected` / `wrong-code`）。内容明文永不落盘；日志写失败只警告、不影响传输。`AGENT_BRIDGE_HOME` 环境变量可整体迁移本地状态（历史 + 会话注册）。
+
 ## 安全模型
 
 | 威胁 | 对策 |
@@ -119,7 +132,7 @@ agent-bridge send --tap --clipboard                           # A 靠近即传
 
 ## 验证
 
-- 17 个测试：单元 + 真实 TCP 端到端（含 5 MiB 分块、错码拒绝、目录解包、exec 管道）
+- 21 个测试：单元 + 真实 TCP 端到端（含 5 MiB 分块、错码拒绝、目录解包、exec 管道、历史日志并发写入）
 - Docker 隔离模拟两台电脑 + macOS→Linux 跨系统：`./scripts/docker-sim.sh`
 - GitHub Actions 三平台 CI
 
@@ -128,6 +141,7 @@ agent-bridge send --tap --clipboard                           # A 靠近即传
 - [x] v0.1 核心：本机 + 局域网配对码加密传输
 - [x] v0.2 二维码、直连、托盘 bot、skill、dongle 串口钩子
 - [x] v0.3 剪贴板互传、目录、exec、确认、多轮、进度、BLE 碰传、补全、CI
+- [x] 可选传输历史（`recv/send --log`、`agent-bridge history`）
 - [ ] v0.4 NFC 动态标签上板、电脑自带 BLE 外设模式
 - [ ] v0.5 跨互联网中继（仍端到端加密）、一对多广播
 - [ ] 安装包发布（Homebrew / winget / .deb）

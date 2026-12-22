@@ -7,6 +7,7 @@
 
 use crate::code;
 use crate::crypto::{self, SecureChannel, CONFIRM_MAGIC};
+use crate::history;
 use crate::proto::{self, Header, CHUNK_SIZE};
 use crate::rendezvous::{self, MdnsGuard, RegistryGuard};
 use anyhow::{bail, Context, Result};
@@ -36,6 +37,8 @@ pub struct RecvOptions {
     pub exec: Option<String>,
     /// Ask the operator to accept each incoming transfer.
     pub confirm: bool,
+    /// Append this transfer's metadata to the local history log.
+    pub log: bool,
 }
 
 impl Default for RecvOptions {
@@ -49,6 +52,7 @@ impl Default for RecvOptions {
             serial: None,
             exec: None,
             confirm: false,
+            log: false,
         }
     }
 }
@@ -66,6 +70,8 @@ pub struct SendOptions {
     pub discover_timeout: Duration,
     /// Skip discovery and connect directly (mDNS-blocked networks).
     pub addr: Option<std::net::SocketAddr>,
+    /// Append this transfer's metadata to the local history log.
+    pub log: bool,
 }
 
 enum AuthError {
@@ -76,6 +82,22 @@ enum AuthError {
 
 fn wrap<E: Into<anyhow::Error>>(e: E) -> AuthError {
     AuthError::Other(e.into())
+}
+
+fn audit(enabled: bool, entry: history::Entry) {
+    if !enabled {
+        return;
+    }
+    if let Err(e) = history::append(&entry) {
+        eprintln!("警告: 写入传输历史失败: {e}");
+    }
+}
+
+fn peer_name(stream: &TcpStream) -> String {
+    stream
+        .peer_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_else(|_| "unknown".into())
 }
 
 #[cfg(feature = "hardware")]
@@ -149,6 +171,20 @@ pub fn recv(opts: &RecvOptions, on_code: impl FnOnce(&str)) -> Result<RecvOutcom
                 match receive_one(&mut stream, &code, opts) {
                     Ok(outcome) => return Ok(outcome),
                     Err(AuthError::WrongCode) => {
+                        audit(
+                            opts.log,
+                            history::Entry {
+                                dir: "recv",
+                                fp: fp.clone(),
+                                kind: "-".into(),
+                                name: None,
+                                size: 0,
+                                peer: peer_name(&stream),
+                                sha256: String::new(),
+                                dest: None,
+                                result: "wrong-code",
+                            },
+                        );
                         failures += 1;
                         if failures >= MAX_AUTH_FAILURES {
                             bail!("连续 {} 次配对码错误，已中止接收", failures);
@@ -197,12 +233,10 @@ fn receive_one(
             .map_err(wrap)?,
     )
     .map_err(wrap)?;
+    let fp = code::fingerprint(code);
 
     if opts.confirm {
-        let peer = stream
-            .peer_addr()
-            .map(|a| a.to_string())
-            .unwrap_or_else(|_| "unknown".into());
+        let peer = peer_name(stream);
         eprintln!("\n来自 {} 的传输请求:", peer);
         eprintln!(
             "  类型={} 名称={:?} 大小={:?}",
@@ -224,6 +258,20 @@ fn receive_one(
             let _ = proto::write_frame(
                 stream,
                 &channel.seal(b"rejected-by-receiver").map_err(wrap)?,
+            );
+            audit(
+                opts.log,
+                history::Entry {
+                    dir: "recv",
+                    fp,
+                    kind: header.kind.clone(),
+                    name: header.name.clone(),
+                    size: 0,
+                    peer,
+                    sha256: String::new(),
+                    dest: None,
+                    result: "rejected",
+                },
             );
             return Err(AuthError::Rejected);
         }
@@ -327,6 +375,21 @@ fn receive_one(
         "stdout".to_string()
     };
 
+    audit(
+        opts.log,
+        history::Entry {
+            dir: "recv",
+            fp,
+            kind: header.kind.clone(),
+            name: header.name.clone(),
+            size: total,
+            peer: peer_name(stream),
+            sha256: digest,
+            dest: Some(destination.clone()),
+            result: "ok",
+        },
+    );
+
     Ok(RecvOutcome {
         header,
         bytes: total,
@@ -386,15 +449,27 @@ pub fn send(opts: &SendOptions, reader: &mut dyn Read) -> Result<()> {
         eprintln!();
     }
     proto::write_frame(&mut stream, &channel.seal(b"")?)?;
-    proto::write_frame(
-        &mut stream,
-        &channel.seal(hex::encode(hasher.finalize()).as_bytes())?,
-    )?;
+    let digest = hex::encode(hasher.finalize());
+    proto::write_frame(&mut stream, &channel.seal(digest.as_bytes())?)?;
 
     let ack_ct = proto::read_frame(&mut stream)?;
     let ack = channel.open(&ack_ct)?;
     if ack != b"ok" {
         bail!("接收方报告错误: {}", String::from_utf8_lossy(&ack));
     }
+    audit(
+        opts.log,
+        history::Entry {
+            dir: "send",
+            fp,
+            kind: opts.header.kind.clone(),
+            name: opts.header.name.clone(),
+            size: sent,
+            peer: peer_name(&stream),
+            sha256: digest,
+            dest: None,
+            result: "ok",
+        },
+    );
     Ok(())
 }

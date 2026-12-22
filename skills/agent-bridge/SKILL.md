@@ -60,6 +60,12 @@ Read the code from stderr and show it to the user prominently. After the
 transfer completes, tell the user the content is in the clipboard (paste into
 the target tool) or at the file path. Add `--qr` to also render a scannable QR.
 
+## History (opt-in)
+
+Add `--log` to recv/send to append metadata-only events to the local history;
+review with `agent-bridge history` (or `-n 50`). The pairing code and payload
+content are never logged.
+
 ## Notes
 
 - Codes are single-use, expire in 5 minutes, max 5 wrong attempts.

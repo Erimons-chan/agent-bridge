@@ -56,6 +56,9 @@ enum Cmd {
         /// 连续接收 N 次，每次生成新码（团队轮流投递）
         #[arg(long, default_value_t = 1)]
         count: u32,
+        /// 把本次传输元数据记入本地历史（~/.agent-bridge/history.jsonl，不记内容与配对码）
+        #[arg(long)]
+        log: bool,
     },
     /// 发送方：凭配对码投递内容（--text / --file / --dir / --clipboard / stdin）
     Send {
@@ -89,6 +92,15 @@ enum Cmd {
         /// 跳过自动发现，直连接收方 ip:port（mDNS 被禁的网络）
         #[arg(long)]
         addr: Option<String>,
+        /// 把本次传输元数据记入本地历史（~/.agent-bridge/history.jsonl，不记内容与配对码）
+        #[arg(long)]
+        log: bool,
+    },
+    /// 查看本地传输历史（仅当 recv/send 用了 --log 才有记录）
+    History {
+        /// 显示最近 N 条
+        #[arg(long, short = 'n', default_value_t = 20)]
+        limit: usize,
     },
     /// 生成 shell 自动补全脚本（bash/zsh/fish/elvish/powershell）
     Completions {
@@ -144,6 +156,7 @@ fn run() -> Result<()> {
             serial,
             confirm,
             count,
+            log,
         } => {
             let opts = RecvOptions {
                 out,
@@ -154,6 +167,7 @@ fn run() -> Result<()> {
                 serial,
                 exec,
                 confirm,
+                log,
             };
             for i in 0..count.max(1) {
                 if count > 1 {
@@ -202,6 +216,7 @@ fn run() -> Result<()> {
             local,
             timeout,
             addr,
+            log,
         } => {
             let code = match (code, tap) {
                 (Some(c), false) => c,
@@ -289,6 +304,7 @@ fn run() -> Result<()> {
                 local_only: local,
                 discover_timeout: Duration::from_secs(timeout),
                 addr,
+                log,
             };
             let result = send(&opts, reader.as_mut());
             if let Some(tmp) = temp_tar {
@@ -298,5 +314,48 @@ fn run() -> Result<()> {
             eprintln!("发送完成");
             Ok(())
         }
+        Cmd::History { limit } => {
+            let entries = agent_bridge::history::recent(limit)?;
+            if entries.is_empty() {
+                eprintln!(
+                    "暂无历史记录（recv/send 加 --log 才会记录；只记元数据，不记内容与配对码）"
+                );
+                return Ok(());
+            }
+            for e in entries {
+                let name = e["name"]
+                    .as_str()
+                    .map(|n| format!(":{}", n))
+                    .unwrap_or_default();
+                let dest = e["dest"]
+                    .as_str()
+                    .map(|d| format!(" → {}", d))
+                    .unwrap_or_default();
+                let fp = e["fp"].as_str().unwrap_or("?");
+                println!(
+                    "{}  {:4}  {:10}  {}{}  {}  {}  fp={}{}",
+                    agent_bridge::history::utc_string(e["ts"].as_u64().unwrap_or(0)),
+                    e["dir"].as_str().unwrap_or("?"),
+                    e["result"].as_str().unwrap_or("?"),
+                    e["kind"].as_str().unwrap_or("?"),
+                    name,
+                    human_size(e["size"].as_u64().unwrap_or(0)),
+                    e["peer"].as_str().unwrap_or("?"),
+                    &fp[..8.min(fp.len())],
+                    dest,
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+fn human_size(n: u64) -> String {
+    if n >= 1024 * 1024 {
+        format!("{:.1} MiB", n as f64 / (1024.0 * 1024.0))
+    } else if n >= 1024 {
+        format!("{:.1} KiB", n as f64 / 1024.0)
+    } else {
+        format!("{} B", n)
     }
 }

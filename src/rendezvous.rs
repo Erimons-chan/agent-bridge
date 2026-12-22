@@ -28,8 +28,7 @@ struct RegistryEntry {
 }
 
 fn sessions_dir() -> Result<PathBuf> {
-    let home = dirs::home_dir().context("cannot locate home directory")?;
-    Ok(home.join(".agent-bridge").join("sessions"))
+    Ok(crate::history::base_dir()?.join("sessions"))
 }
 
 pub struct RegistryGuard {

@@ -34,6 +34,7 @@ fn run_transfer(payload: Vec<u8>, header: Header) -> Vec<u8> {
             serial: None,
             exec: None,
             confirm: false,
+            log: false,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
     });
@@ -44,6 +45,7 @@ fn run_transfer(payload: Vec<u8>, header: Header) -> Vec<u8> {
         local_only: true,
         discover_timeout: Duration::from_secs(10),
         addr: None,
+        log: false,
     };
     send(&opts, &mut Cursor::new(payload.clone())).unwrap();
     let outcome = handle.join().unwrap();
@@ -99,6 +101,7 @@ fn wrong_code_is_rejected() {
             serial: None,
             exec: None,
             confirm: false,
+            log: false,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap())
     });
@@ -122,6 +125,7 @@ fn wrong_code_is_rejected() {
         local_only: true,
         discover_timeout: Duration::from_secs(10),
         addr: None,
+        log: false,
     };
     let err = send(&opts, &mut Cursor::new(b"secret".to_vec())).unwrap_err();
     // A wrong code hashes to a different fingerprint, so the sender cannot
@@ -138,6 +142,7 @@ fn wrong_code_is_rejected() {
         local_only: true,
         discover_timeout: Duration::from_secs(10),
         addr: None,
+        log: false,
     };
     send(&opts, &mut Cursor::new(b"final".to_vec())).unwrap();
     let outcome = handle.join().unwrap().unwrap();
@@ -161,6 +166,7 @@ fn direct_addr_transfer() {
             serial: None,
             exec: None,
             confirm: false,
+            log: false,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
     });
@@ -175,6 +181,7 @@ fn direct_addr_transfer() {
         local_only: true,
         discover_timeout: Duration::from_secs(10),
         addr: Some("127.0.0.1:47321".parse().unwrap()),
+        log: false,
     };
     send(&opts, &mut Cursor::new(b"direct".to_vec())).unwrap();
     handle.join().unwrap();
@@ -207,6 +214,7 @@ fn exec_sink_roundtrip() {
         local_only: true,
         discover_timeout: Duration::from_secs(10),
         addr: None,
+        log: false,
     };
     send(&opts, &mut Cursor::new(b"piped".to_vec())).unwrap();
     handle.join().unwrap();
@@ -252,6 +260,7 @@ fn dir_roundtrip_auto_extract() {
         local_only: true,
         discover_timeout: Duration::from_secs(10),
         addr: None,
+        log: false,
     };
     send(&opts, &mut Cursor::new(tar_bytes)).unwrap();
     handle.join().unwrap();

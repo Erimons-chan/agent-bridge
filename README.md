@@ -40,6 +40,7 @@ flowchart LR
 - **Installable AI skill** — say "send this to my colleague, code is 42-amber-fox" inside Qoder / Claude Code
 - **Hardware tap** — ESP32 dongle advertises over BLE; `send --tap` reads the code at ~10–20 cm proximity; NFC tag support in firmware
 - **Network fallbacks** — `--addr ip:port` direct connect for mDNS-blocked corporate networks; works over Tailscale/ZeroTier
+- **Opt-in audit log** — `recv/send --log` records metadata-only history; `agent-bridge history` reviews it (never logs the code or content)
 
 ## Install
 
@@ -93,6 +94,7 @@ Content lands in the receiver's clipboard — paste into the target tool. Done.
 | `--port <p>` | fixed listen port (pair with `send --addr`) |
 | `--ttl <secs>` | code lifetime (default 300) |
 | `--serial <dev>` | write code to hardware dongle (feature `hardware`) |
+| `--log` | append this transfer's metadata to the local history log |
 
 ### `send` — sender side
 
@@ -105,6 +107,7 @@ Content lands in the receiver's clipboard — paste into the target tool. Done.
 | `--addr <ip:port>` | skip discovery, direct connect |
 | `--local` | same-machine only |
 | `--timeout <secs>` | discovery timeout (default 15) |
+| `--log` | append this transfer's metadata to the local history log |
 
 ### Recipes
 
@@ -136,6 +139,23 @@ agent-bridge send --tap --clipboard                           # A: bring close, 
 ```
 
 Shell completions: `agent-bridge completions zsh > _agent-bridge` (bash/zsh/fish/elvish/powershell).
+
+### Transfer history (opt-in)
+
+Off by default. Add `--log` to either side to append one JSON line per event to
+`~/.agent-bridge/history.jsonl`:
+
+```bash
+agent-bridge recv --clipboard --log        # B
+agent-bridge send --code 42-amber-fox --text "..." --log   # A
+agent-bridge history                       # last 20 events; -n 50 for more
+```
+
+Each record holds **metadata only**: UTC time, direction, code *fingerprint*
+(never the code), kind/name/size, peer address, payload SHA-256, destination,
+and result (`ok` / `rejected` / `wrong-code`). Payload content is never written.
+Failed log writes warn but never break a transfer. Set `AGENT_BRIDGE_HOME` to
+relocate all local state (history + session registry).
 
 ## How it works
 
@@ -219,6 +239,7 @@ Full matrix — local cross-tool, LAN teammates, restricted networks, overlay ne
 - [x] v0.1 core: local + LAN, code-based encrypted transfer
 - [x] v0.2 QR, `--addr`, tray bot, skill, dongle serial hook
 - [x] v0.3 clipboard→clipboard, directories, `--exec`, `--confirm`, `--count`, progress, BLE `--tap`, completions, CI
+- [x] opt-in transfer history (`recv/send --log`, `agent-bridge history`)
 - [ ] v0.4 NFC dynamic tags on real hardware, built-in-BLE peripheral mode
 - [ ] v0.5 optional relay for cross-internet (E2E encrypted), one-to-many broadcast
 - [ ] packaged releases (Homebrew / winget / .deb)
@@ -226,13 +247,13 @@ Full matrix — local cross-tool, LAN teammates, restricted networks, overlay ne
 ## Development
 
 ```bash
-cargo test                              # 17 tests: unit + real-TCP end-to-end
+cargo test                              # 21 tests: unit + real-TCP end-to-end
 cargo test --features hardware,tray,ble
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-Architecture: `code` (pairing codes) · `crypto` (SPAKE2 + AEAD channel) · `proto` (framing) · `rendezvous` (discovery) · `transfer` (pipeline) · `tap` (BLE) — discovery and transport are decoupled so new code carriers (NFC, QR, relay) plug in without touching the encrypted core.
+Architecture: `code` (pairing codes) · `crypto` (SPAKE2 + AEAD channel) · `proto` (framing) · `rendezvous` (discovery) · `transfer` (pipeline) · `history` (opt-in audit log) · `tap` (BLE) — discovery and transport are decoupled so new code carriers (NFC, QR, relay) plug in without touching the encrypted core.
 
 Cross-machine transfer is verified in CI-style Docker simulation (two isolated Linux containers + macOS host, see `scripts/docker-sim.sh`).
 
