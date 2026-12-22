@@ -153,4 +153,4 @@ cargo clippy
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 m15993185163
+[MIT](LICENSE) © 2026 Erimons-chan

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 m15993185163
+// Copyright (c) 2026 Erimons-chan
 // SPDX-License-Identifier: MIT
 // Created: 2026-12-22
 
