@@ -1,0 +1,26 @@
+PackageIdentifier: Erimons-chan.AgentBridge
+PackageVersion: 0.4.0
+PackageLocale: en-US
+Publisher: Erimons-chan
+PublisherUrl: https://github.com/Erimons-chan
+PackageName: agent-bridge
+PackageUrl: https://github.com/Erimons-chan/agent-bridge
+License: MIT
+LicenseUrl: https://github.com/Erimons-chan/agent-bridge/blob/main/LICENSE
+ShortDescription: Pairing-code secure transfer between AI tools, locally, LAN or relay
+Description: |-
+  agent-bridge moves one AI tool's output to another tool or another computer
+  with a one-time pairing code. SPAKE2 + ChaCha20-Poly1305 end-to-end encryption,
+  zero-config local/LAN discovery, optional self-hosted relay, one-to-many
+  broadcast, clipboard/file/directory sinks, and an opt-in metadata-only history.
+Tags:
+- ai
+- agent
+- transfer
+- clipboard
+- encryption
+- pake
+- lan
+ReleaseNotesUrl: https://github.com/Erimons-chan/agent-bridge/releases/tag/v0.4.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

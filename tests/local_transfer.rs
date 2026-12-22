@@ -35,6 +35,7 @@ fn run_transfer(payload: Vec<u8>, header: Header) -> Vec<u8> {
             exec: None,
             confirm: false,
             log: false,
+            relay: None,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
     });
@@ -46,6 +47,7 @@ fn run_transfer(payload: Vec<u8>, header: Header) -> Vec<u8> {
         discover_timeout: Duration::from_secs(10),
         addr: None,
         log: false,
+        relay: None,
     };
     send(&opts, &mut Cursor::new(payload.clone())).unwrap();
     let outcome = handle.join().unwrap();
@@ -102,6 +104,7 @@ fn wrong_code_is_rejected() {
             exec: None,
             confirm: false,
             log: false,
+            relay: None,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap())
     });
@@ -126,6 +129,7 @@ fn wrong_code_is_rejected() {
         discover_timeout: Duration::from_secs(10),
         addr: None,
         log: false,
+        relay: None,
     };
     let err = send(&opts, &mut Cursor::new(b"secret".to_vec())).unwrap_err();
     // A wrong code hashes to a different fingerprint, so the sender cannot
@@ -143,6 +147,7 @@ fn wrong_code_is_rejected() {
         discover_timeout: Duration::from_secs(10),
         addr: None,
         log: false,
+        relay: None,
     };
     send(&opts, &mut Cursor::new(b"final".to_vec())).unwrap();
     let outcome = handle.join().unwrap().unwrap();
@@ -167,6 +172,7 @@ fn direct_addr_transfer() {
             exec: None,
             confirm: false,
             log: false,
+            relay: None,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
     });
@@ -182,6 +188,7 @@ fn direct_addr_transfer() {
         discover_timeout: Duration::from_secs(10),
         addr: Some("127.0.0.1:47321".parse().unwrap()),
         log: false,
+        relay: None,
     };
     send(&opts, &mut Cursor::new(b"direct".to_vec())).unwrap();
     handle.join().unwrap();
@@ -216,6 +223,7 @@ fn exec_sink_roundtrip() {
         discover_timeout: Duration::from_secs(10),
         addr: None,
         log: false,
+        relay: None,
     };
     send(&opts, &mut Cursor::new(b"piped".to_vec())).unwrap();
     handle.join().unwrap();
@@ -262,6 +270,7 @@ fn dir_roundtrip_auto_extract() {
         discover_timeout: Duration::from_secs(10),
         addr: None,
         log: false,
+        relay: None,
     };
     send(&opts, &mut Cursor::new(tar_bytes)).unwrap();
     handle.join().unwrap();
@@ -270,4 +279,45 @@ fn dir_roundtrip_auto_extract() {
     let _ = fs::remove_dir_all(&src);
     let _ = fs::remove_dir_all(&out_dir);
     let _ = fs::remove_file(&tar_path);
+}
+
+#[test]
+fn broadcast_one_to_many_via_cli() {
+    // Two receivers, one CLI send with comma-separated codes.
+    let mut receivers = Vec::new();
+    let mut codes = Vec::new();
+    for i in 0..2 {
+        let out_path = temp_path(&format!("bcast{}", i));
+        let out_for_thread = out_path.clone();
+        let (tx, rx) = mpsc::channel::<String>();
+        let handle = thread::spawn(move || {
+            let opts = RecvOptions {
+                out: Some(out_for_thread),
+                lan: false,
+                ttl: Duration::from_secs(30),
+                ..Default::default()
+            };
+            recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
+        });
+        let code = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        codes.push(code);
+        receivers.push((handle, out_path));
+    }
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_agent-bridge"))
+        .args([
+            "send",
+            "--code",
+            &codes.join(","),
+            "--text",
+            "broadcast payload",
+            "--local",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    for (handle, out_path) in receivers {
+        handle.join().unwrap();
+        assert_eq!(fs::read(&out_path).unwrap(), b"broadcast payload");
+        let _ = fs::remove_file(&out_path);
+    }
 }

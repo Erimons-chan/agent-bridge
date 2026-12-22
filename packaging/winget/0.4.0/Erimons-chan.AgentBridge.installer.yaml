@@ -1,0 +1,15 @@
+PackageIdentifier: Erimons-chan.AgentBridge
+PackageVersion: 0.4.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: agent-bridge.exe
+  PortableCommandAlias: agent-bridge
+- RelativeFilePath: agent-bridge-tray.exe
+  PortableCommandAlias: agent-bridge-tray
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/Erimons-chan/agent-bridge/releases/download/v0.4.0/agent-bridge-windows-x86_64.zip
+  InstallerSha256: REPLACE_WITH_RELEASE_SHA256
+ManifestType: installer
+ManifestVersion: 1.6.0

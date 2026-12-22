@@ -9,7 +9,7 @@
 
 [English](README.md) | 简体中文
 
-同时开着 Qoder、Trae、Cursor、Claude Code，或者同事之间用不同电脑不同工具？agent-bridge 用一个**一次性配对码**在它们之间传输出：无服务器、无账号、不用知道 IP、不搞多智能体框架。单个 ~1 MB 的 Rust 二进制，端到端加密，带菜单栏小 bot、可安装 AI skill、ESP32 蓝牙/NFC 碰传支持。
+同时开着 Qoder、Trae、Cursor、Claude Code，或者同事之间用不同电脑不同工具？agent-bridge 用一个**一次性配对码**在它们之间传输出：无账号、无第三方服务器、不用知道 IP、不搞多智能体框架。单个 ~1 MB 的 Rust 二进制，端到端加密，带菜单栏小 bot、可安装 AI skill、ESP32 蓝牙/NFC 碰传支持。
 
 ```mermaid
 flowchart LR
@@ -23,7 +23,7 @@ flowchart LR
         R --> E["--exec: 下一个程序"]
         D2[蓝牙 dongle] -. 广播码 .-> R
     end
-    S == "SPAKE2 + ChaCha20-Poly1305 加密<br/>本机 / 局域网 TCP" ==> R
+    S == "SPAKE2 + ChaCha20-Poly1305 加密<br/>本机 / 局域网 / 中继 TCP" ==> R
     R -. 显示 .-> CODE["一次性配对码<br/>42-amber-fox"]
     CODE -. "口述 / 聊天 / 二维码 / NFC / 蓝牙" .-> S
 ```
@@ -39,9 +39,22 @@ flowchart LR
 - **可安装 AI skill**：在 Qoder / Claude Code 里说「把输出发给同事，码是 xxx」即可
 - **硬件碰传**：ESP32 dongle BLE 广播，`send --tap` 靠近 10-20cm 自动读码；固件支持 NFC 写标签
 - **网络兜底**：`--addr ip:port` 直连（mDNS 被禁的公司网络）；Tailscale/ZeroTier 可用
+- **跨互联网中继**：自建 `agent-bridge relay`，两端加 `--relay 主机:端口`；中继只见指纹与密文，加密仍是端到端
+- **一对多广播**：`send --code "码1,码2,..."` 一条命令把同一内容发给多个接收方
 - **可选审计日志**：`recv/send --log` 只记元数据，`agent-bridge history` 回看（不记配对码与内容）
 
 ## 安装
+
+**预编译包**：到 [Releases](https://github.com/Erimons-chan/agent-bridge/releases) 下载对应平台（macOS arm64 `.tar.gz`、Windows x64 `.zip`、Linux x64 `.tar.gz` + `.deb`）：
+
+```bash
+# Debian / Ubuntu
+sudo dpkg -i agent-bridge-linux-x86_64.deb
+```
+
+Homebrew formula 与 winget 清单已备好在 [packaging/](packaging/)（tap 仓库发布 / winget-pkgs 提交待办）。
+
+**源码安装：**
 
 ```bash
 git clone https://github.com/Erimons-chan/agent-bridge.git
@@ -88,6 +101,14 @@ agent-bridge recv --out ./inbox --count 5
 agent-bridge recv --port 51234                         # B 告知 IP
 agent-bridge send --code 42-amber-fox --addr 10.0.0.5:51234
 
+# 一对多广播：同一份内容发给三位同事
+agent-bridge send --code "42-amber-fox,7-bold-owl,19-calm-elk" --file report.pdf
+
+# 跨互联网：自建中继（任意双方都能访问的主机）
+agent-bridge relay --port 9000                                    # 中继主机
+agent-bridge recv --clipboard --relay 主机:9000                   # B
+agent-bridge send --code 42-amber-fox --text "..." --relay 主机:9000  # A
+
 # 硬件碰一下（B 插 dongle，A 用自带蓝牙）
 agent-bridge recv --clipboard --serial /dev/cu.usbmodem1101   # B
 agent-bridge send --tap --clipboard                           # A 靠近即传
@@ -107,6 +128,16 @@ agent-bridge history                                     # 最近 20 条；-n 50
 
 只记**元数据**：UTC 时间、方向、码指纹（**绝不记码本身**）、类型/名称/大小、对端地址、内容 SHA-256、去处、结果（`ok` / `rejected` / `wrong-code`）。内容明文永不落盘；日志写失败只警告、不影响传输。`AGENT_BRIDGE_HOME` 环境变量可整体迁移本地状态（历史 + 会话注册）。
 
+## 跨互联网中继
+
+两台电脑不在同一网络、也没有 VPN？在双方都能访问的主机（VPS、Tailscale 节点、家用服务器）上跑内置中继：
+
+```bash
+agent-bridge relay --port 9000                # 中继主机（槽位 300 秒过期，--ttl 可调）
+```
+
+然后两端都加 `--relay 主机:9000`（见上方配方）。中继只是一根「会合管道」：按码的**指纹**（不是码本身）配对两个连接，之后原样转发字节。SPAKE2 协商与内容加密仍然发生在发送方和接收方之间——中继被攻破也只能看到密文，最多丢弃/延迟传输，**读不了也伪造不了**。槽位一次性、会过期，错 5 次中止的限制同样生效。
+
 ## 安全模型
 
 | 威胁 | 对策 |
@@ -117,6 +148,7 @@ agent-bridge history                                     # 最近 20 条；-n 50
 | 发现层泄码 | mDNS/BLE 只广播 SHA-256 指纹 |
 | 篡改/损坏 | AEAD + 整体 SHA-256 + 长度校验 |
 | 中间人 | SPAKE2 无码不可参与协商 |
+| 中继被攻破 | 中继只转发指纹 + 密文，端到端密钥不经过它 |
 | 钓鱼发送方 | `--confirm` 显示来源与摘要后再接受 |
 
 ## 硬件碰传
@@ -132,7 +164,7 @@ agent-bridge history                                     # 最近 20 条；-n 50
 
 ## 验证
 
-- 21 个测试：单元 + 真实 TCP 端到端（含 5 MiB 分块、错码拒绝、目录解包、exec 管道、历史日志并发写入）
+- 26 个测试：单元 + 真实 TCP 端到端（含 5 MiB 分块、错码拒绝、目录解包、exec 管道、历史日志并发写入、中继传输、一对多广播）
 - Docker 隔离模拟两台电脑 + macOS→Linux 跨系统：`./scripts/docker-sim.sh`
 - GitHub Actions 三平台 CI
 
@@ -142,9 +174,9 @@ agent-bridge history                                     # 最近 20 条；-n 50
 - [x] v0.2 二维码、直连、托盘 bot、skill、dongle 串口钩子
 - [x] v0.3 剪贴板互传、目录、exec、确认、多轮、进度、BLE 碰传、补全、CI
 - [x] 可选传输历史（`recv/send --log`、`agent-bridge history`）
-- [ ] v0.4 NFC 动态标签上板、电脑自带 BLE 外设模式
-- [ ] v0.5 跨互联网中继（仍端到端加密）、一对多广播
-- [ ] 安装包发布（Homebrew / winget / .deb）
+- [x] v0.4 跨互联网中继（仍端到端加密）、一对多广播、`.deb` 自动构建；Homebrew formula + winget 清单在 `packaging/`
+- [ ] v0.5 NFC 动态标签上板、电脑自带 BLE 外设模式
+- [ ] Homebrew tap 发布 / winget-pkgs 提交
 
 ## 许可证
 

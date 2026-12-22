@@ -10,7 +10,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-You run Qoder, Trae, Cursor, Claude Code side by side — or your team runs different tools on different machines. agent-bridge moves output between them with a **one-time pairing code**: no servers, no accounts, no IP addresses, no multi-agent framework. A single ~1 MB Rust binary, end-to-end encrypted, with a menu-bar bot, an installable AI skill, and ESP32 BLE/NFC "tap to transfer" support.
+You run Qoder, Trae, Cursor, Claude Code side by side — or your team runs different tools on different machines. agent-bridge moves output between them with a **one-time pairing code**: no accounts, no third-party servers, no IP addresses, no multi-agent framework. A single ~1 MB Rust binary, end-to-end encrypted, with a menu-bar bot, an installable AI skill, and ESP32 BLE/NFC "tap to transfer" support.
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ flowchart LR
         R --> E["--exec: next program"]
         D2[BLE dongle] -. advertise code .-> R
     end
-    S == "SPAKE2 + ChaCha20-Poly1305<br/>local socket / LAN TCP" ==> R
+    S == "SPAKE2 + ChaCha20-Poly1305<br/>local / LAN / relay TCP" ==> R
     R -. shows .-> CODE["one-time code<br/>42-amber-fox"]
     CODE -. "typed / chat / QR / NFC / BLE" .-> S
 ```
@@ -40,9 +40,22 @@ flowchart LR
 - **Installable AI skill** — say "send this to my colleague, code is 42-amber-fox" inside Qoder / Claude Code
 - **Hardware tap** — ESP32 dongle advertises over BLE; `send --tap` reads the code at ~10–20 cm proximity; NFC tag support in firmware
 - **Network fallbacks** — `--addr ip:port` direct connect for mDNS-blocked corporate networks; works over Tailscale/ZeroTier
+- **Cross-internet relay** — self-host `agent-bridge relay`, both sides add `--relay host:port`; the relay only sees fingerprints and ciphertext, encryption stays end-to-end
+- **One-to-many broadcast** — `send --code "code1,code2,..."` delivers the same payload to several receivers in one command
 - **Opt-in audit log** — `recv/send --log` records metadata-only history; `agent-bridge history` reviews it (never logs the code or content)
 
 ## Install
+
+**Prebuilt binaries** — grab the archive for your platform from [Releases](https://github.com/Erimons-chan/agent-bridge/releases) (macOS arm64 `.tar.gz`, Windows x64 `.zip`, Linux x64 `.tar.gz` + `.deb`):
+
+```bash
+# Debian / Ubuntu
+sudo dpkg -i agent-bridge-linux-x86_64.deb
+```
+
+Homebrew formula and winget manifests live in [packaging/](packaging/) (tap publication / winget-pkgs submission pending).
+
+**From source:**
 
 ```bash
 git clone https://github.com/Erimons-chan/agent-bridge.git
@@ -94,19 +107,21 @@ Content lands in the receiver's clipboard — paste into the target tool. Done.
 | `--port <p>` | fixed listen port (pair with `send --addr`) |
 | `--ttl <secs>` | code lifetime (default 300) |
 | `--serial <dev>` | write code to hardware dongle (feature `hardware`) |
+| `--relay <ip:port>` | register the code on a relay instead of local/LAN discovery |
 | `--log` | append this transfer's metadata to the local history log |
 
 ### `send` — sender side
 
 | Flag | Effect |
 |---|---|
-| `--code <code>` | pairing code (case/space tolerant) |
+| `--code <code>` | pairing code (case/space tolerant); comma-separated list broadcasts to several receivers |
 | `--tap` | **hardware tap**: BLE-scan nearby dongle, read code at proximity (feature `ble`) |
 | `--rssi <dBm>` | tap proximity threshold (default −55 ≈ 10–20 cm) |
 | `--text <t>` / `--file <p>` / `--dir <p>` / `--clipboard` | payload source (default: stdin) |
 | `--addr <ip:port>` | skip discovery, direct connect |
 | `--local` | same-machine only |
 | `--timeout <secs>` | discovery timeout (default 15) |
+| `--relay <ip:port>` | send through a relay (cross-internet; still E2E encrypted) |
 | `--log` | append this transfer's metadata to the local history log |
 
 ### Recipes
@@ -133,6 +148,9 @@ agent-bridge recv --out ./inbox --count 5
 agent-bridge recv --port 51234                         # B: tell A your IP
 agent-bridge send --code 42-amber-fox --addr 10.0.0.5:51234
 
+# one-to-many broadcast: same payload to three colleagues
+agent-bridge send --code "42-amber-fox,7-bold-owl,19-calm-elk" --file report.pdf
+
 # hardware tap (dongle on B, built-in BLE on A)
 agent-bridge recv --clipboard --serial /dev/cu.usbmodem1101   # B
 agent-bridge send --tap --clipboard                           # A: bring close, tap
@@ -156,6 +174,25 @@ Each record holds **metadata only**: UTC time, direction, code *fingerprint*
 and result (`ok` / `rejected` / `wrong-code`). Payload content is never written.
 Failed log writes warn but never break a transfer. Set `AGENT_BRIDGE_HOME` to
 relocate all local state (history + session registry).
+
+### Cross-internet relay
+
+Different networks, no VPN? Run the built-in relay on any host both sides can
+reach (a VPS, a Tailscale node, a home server):
+
+```bash
+agent-bridge relay --port 9000                # relay host (TTL 300s, --ttl to change)
+
+agent-bridge recv --clipboard --relay relay.example.com:9000   # B
+agent-bridge send --code 42-amber-fox --text "..." --relay relay.example.com:9000   # A
+```
+
+The relay is a dumb rendezvous pipe: it matches the code's **fingerprint**
+(never the code), pairs the two sockets, and forwards raw bytes. SPAKE2 and
+payload encryption still happen end-to-end between sender and receiver — a
+compromised relay sees only ciphertext and can at most drop or delay transfers,
+never read or forge them. Slots are single-use and expire; the same 5-attempt
+limit applies.
 
 ## How it works
 
@@ -189,6 +226,7 @@ sequenceDiagram
 | Discovery leakage | mDNS/BLE advertise only a SHA-256 fingerprint of the code |
 | Tampering / corruption | AEAD tags + whole-payload SHA-256 + declared-size check |
 | Man-in-the-middle | SPAKE2 is MITM-resistant without the code |
+| Compromised relay | relay forwards only fingerprints + ciphertext; E2E keys never touch it |
 | Malicious sender / phishing | `--confirm` shows source address + metadata before accepting |
 
 Code space ≈ 22.6 bits (100 × 256 words × 256 words) — same security class as magic-wormhole, given the online limits.
@@ -230,7 +268,7 @@ Full matrix — local cross-tool, LAN teammates, restricted networks, overlay ne
 ## FAQ
 
 - **"receiver not found"** — code expired/typo, receiver not running, or mDNS blocked → use `--addr`.
-- **Different subnets / internet?** — not natively yet; use Tailscale/ZeroTier + `--addr` today, a relay server is on the roadmap (payload stays E2E encrypted).
+- **Different subnets / internet?** — use the built-in relay (`agent-bridge relay` on a reachable host, both sides `--relay host:port`), or Tailscale/ZeroTier + `--addr`. Payload stays E2E encrypted either way.
 - **Huge files?** — streamed in 1 MiB encrypted chunks with progress; no size limit, no full buffering.
 - **Is the clipboard safe?** — content is encrypted in transit; the clipboard itself is as private as your OS session. Use `--out` for sensitive material.
 
@@ -240,20 +278,20 @@ Full matrix — local cross-tool, LAN teammates, restricted networks, overlay ne
 - [x] v0.2 QR, `--addr`, tray bot, skill, dongle serial hook
 - [x] v0.3 clipboard→clipboard, directories, `--exec`, `--confirm`, `--count`, progress, BLE `--tap`, completions, CI
 - [x] opt-in transfer history (`recv/send --log`, `agent-bridge history`)
-- [ ] v0.4 NFC dynamic tags on real hardware, built-in-BLE peripheral mode
-- [ ] v0.5 optional relay for cross-internet (E2E encrypted), one-to-many broadcast
-- [ ] packaged releases (Homebrew / winget / .deb)
+- [x] v0.4 cross-internet relay (E2E encrypted), one-to-many broadcast, `.deb` releases; Homebrew formula + winget manifests in `packaging/`
+- [ ] v0.5 NFC dynamic tags on real hardware, built-in-BLE peripheral mode
+- [ ] Homebrew tap publication / winget-pkgs submission
 
 ## Development
 
 ```bash
-cargo test                              # 21 tests: unit + real-TCP end-to-end
+cargo test                              # 26 tests: unit + real-TCP end-to-end
 cargo test --features hardware,tray,ble
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-Architecture: `code` (pairing codes) · `crypto` (SPAKE2 + AEAD channel) · `proto` (framing) · `rendezvous` (discovery) · `transfer` (pipeline) · `history` (opt-in audit log) · `tap` (BLE) — discovery and transport are decoupled so new code carriers (NFC, QR, relay) plug in without touching the encrypted core.
+Architecture: `code` (pairing codes) · `crypto` (SPAKE2 + AEAD channel) · `proto` (framing) · `rendezvous` (discovery) · `relay` (cross-internet rendezvous) · `transfer` (pipeline) · `history` (opt-in audit log) · `tap` (BLE) — discovery and transport are decoupled so new code carriers (NFC, QR) plug in without touching the encrypted core.
 
 Cross-machine transfer is verified in CI-style Docker simulation (two isolated Linux containers + macOS host, see `scripts/docker-sim.sh`).
 

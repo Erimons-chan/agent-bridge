@@ -16,6 +16,7 @@ pub mod code;
 pub mod crypto;
 pub mod history;
 pub mod proto;
+pub mod relay;
 pub mod rendezvous;
 #[cfg(feature = "ble")]
 pub mod tap;

@@ -39,6 +39,10 @@ agent-bridge send --code <code> --clipboard
 agent-bridge send --tap --file <path>
 # mDNS-blocked network: ask receiver for ip:port (recv --port 51234)
 agent-bridge send --code <code> --addr <ip:port>
+# one-to-many broadcast: comma-separated codes, same payload to each receiver
+agent-bridge send --code "<code1>,<code2>" --file <path>
+# cross-internet: both sides use the same self-hosted relay (agent-bridge relay --port 9000)
+agent-bridge send --code <code> --relay <host:port> --file <path>
 ```
 
 3. Report success/failure from stderr. "没有找到该配对码" means the code is
@@ -54,6 +58,7 @@ agent-bridge recv --out <path>            # file; directory transfers auto-extra
 agent-bridge recv --exec "<cmd>"          # pipe straight into another program
 agent-bridge recv --confirm               # operator approves each transfer
 agent-bridge recv --count 5 --out <dir>   # team round-robin, fresh code per round
+agent-bridge recv --clipboard --relay <host:port>  # receive via relay (sender must use same relay)
 ```
 
 Read the code from stderr and show it to the user prominently. After the
@@ -71,4 +76,6 @@ content are never logged.
 - Codes are single-use, expire in 5 minutes, max 5 wrong attempts.
 - Same machine: no flags needed. LAN: both sides must be on the same network
   (mDNS); otherwise use `--addr` direct connect.
+- Different networks/internet: run `agent-bridge relay --port 9000` on a host
+  both sides reach, then both sides add `--relay host:9000`. Still E2E encrypted.
 - Never print the code into logs meant for third parties; it grants one transfer.

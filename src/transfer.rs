@@ -9,6 +9,7 @@ use crate::code;
 use crate::crypto::{self, SecureChannel, CONFIRM_MAGIC};
 use crate::history;
 use crate::proto::{self, Header, CHUNK_SIZE};
+use crate::relay;
 use crate::rendezvous::{self, MdnsGuard, RegistryGuard};
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
@@ -39,6 +40,8 @@ pub struct RecvOptions {
     pub confirm: bool,
     /// Append this transfer's metadata to the local history log.
     pub log: bool,
+    /// Rendezvous relay for cross-internet transfers (replaces discovery).
+    pub relay: Option<std::net::SocketAddr>,
 }
 
 impl Default for RecvOptions {
@@ -53,6 +56,7 @@ impl Default for RecvOptions {
             exec: None,
             confirm: false,
             log: false,
+            relay: None,
         }
     }
 }
@@ -72,6 +76,8 @@ pub struct SendOptions {
     pub addr: Option<std::net::SocketAddr>,
     /// Append this transfer's metadata to the local history log.
     pub log: bool,
+    /// Rendezvous relay for cross-internet transfers (replaces discovery).
+    pub relay: Option<std::net::SocketAddr>,
 }
 
 enum AuthError {
@@ -134,6 +140,39 @@ pub fn recv(opts: &RecvOptions, on_code: impl FnOnce(&str)) -> Result<RecvOutcom
     let code = code::generate();
     let fp = code::fingerprint(&code);
 
+    #[cfg(feature = "hardware")]
+    let _serial = match &opts.serial {
+        Some(path) => Some(SerialGuard::open(path, &code)?),
+        None => None,
+    };
+    #[cfg(not(feature = "hardware"))]
+    if opts.serial.is_some() {
+        bail!("--serial 需要 hardware feature：cargo build --features hardware");
+    }
+
+    if let Some(relay_addr) = opts.relay {
+        let mut stream = relay::connect(relay_addr, &fp, relay::Role::Register)?;
+        on_code(&code);
+        stream.set_read_timeout(Some(opts.ttl))?;
+        stream.set_write_timeout(Some(IO_TIMEOUT))?;
+        return match receive_one(&mut stream, &code, opts) {
+            Ok(outcome) => Ok(outcome),
+            Err(AuthError::WrongCode) => bail!("配对码错误（中继模式一次性，无法重试）"),
+            Err(AuthError::Rejected) => bail!("本次传输已被拒绝"),
+            Err(AuthError::Other(e)) => {
+                if let Some(ioe) = e.downcast_ref::<std::io::Error>() {
+                    if matches!(
+                        ioe.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    ) {
+                        bail!("配对码已过期（{} 秒内无人发送）", opts.ttl.as_secs());
+                    }
+                }
+                Err(e)
+            }
+        };
+    }
+
     let bind_host = if opts.lan { "0.0.0.0" } else { "127.0.0.1" };
     let listener =
         TcpListener::bind((bind_host, opts.port.unwrap_or(0))).context("cannot bind listener")?;
@@ -144,15 +183,6 @@ pub fn recv(opts: &RecvOptions, on_code: impl FnOnce(&str)) -> Result<RecvOutcom
     } else {
         None
     };
-    #[cfg(feature = "hardware")]
-    let _serial = match &opts.serial {
-        Some(path) => Some(SerialGuard::open(path, &code)?),
-        None => None,
-    };
-    #[cfg(not(feature = "hardware"))]
-    if opts.serial.is_some() {
-        bail!("--serial 需要 hardware feature：cargo build --features hardware");
-    }
 
     on_code(&code);
 
@@ -409,10 +439,14 @@ fn receive_one(
 pub fn send(opts: &SendOptions, reader: &mut dyn Read) -> Result<()> {
     let code = code::normalize(&opts.code)?;
     let fp = code::fingerprint(&code);
-    let mut stream = match opts.addr {
-        Some(addr) => TcpStream::connect_timeout(&addr, Duration::from_secs(5))
-            .with_context(|| format!("无法直连 {}", addr))?,
-        None => rendezvous::connect(&fp, opts.local_only, opts.discover_timeout)?,
+    let mut stream = if let Some(relay_addr) = opts.relay {
+        relay::connect(relay_addr, &fp, relay::Role::Send)?
+    } else {
+        match opts.addr {
+            Some(addr) => TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+                .with_context(|| format!("无法直连 {}", addr))?,
+            None => rendezvous::connect(&fp, opts.local_only, opts.discover_timeout)?,
+        }
     };
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;

@@ -59,10 +59,13 @@ enum Cmd {
         /// 把本次传输元数据记入本地历史（~/.agent-bridge/history.jsonl，不记内容与配对码）
         #[arg(long)]
         log: bool,
+        /// 跨互联网中继服务器 ip:port（替代局域网发现，仍端到端加密）
+        #[arg(long)]
+        relay: Option<String>,
     },
     /// 发送方：凭配对码投递内容（--text / --file / --dir / --clipboard / stdin）
     Send {
-        /// 接收方显示的配对码，例如 42-amber-fox（与 --tap 二选一）
+        /// 接收方显示的配对码，例如 42-amber-fox；逗号分隔可一对多广播（与 --tap 二选一）
         #[arg(long, conflicts_with = "tap")]
         code: Option<String>,
         /// 硬件碰一下：BLE 扫描附近 dongle，靠近自动读码（需 ble feature）
@@ -95,6 +98,18 @@ enum Cmd {
         /// 把本次传输元数据记入本地历史（~/.agent-bridge/history.jsonl，不记内容与配对码）
         #[arg(long)]
         log: bool,
+        /// 跨互联网中继服务器 ip:port（替代局域网发现，仍端到端加密）
+        #[arg(long)]
+        relay: Option<String>,
+    },
+    /// 运行自托管中继服务器（跨互联网场景；只经手指纹与密文）
+    Relay {
+        /// 监听端口
+        #[arg(long, default_value_t = 9000)]
+        port: u16,
+        /// 接收方槽位有效期（秒）
+        #[arg(long, default_value_t = 300)]
+        ttl: u64,
     },
     /// 查看本地传输历史（仅当 recv/send 用了 --log 才有记录）
     History {
@@ -157,7 +172,9 @@ fn run() -> Result<()> {
             confirm,
             count,
             log,
+            relay,
         } => {
+            let relay = parse_addr(relay)?;
             let opts = RecvOptions {
                 out,
                 clipboard,
@@ -168,6 +185,7 @@ fn run() -> Result<()> {
                 exec,
                 confirm,
                 log,
+                relay,
             };
             for i in 0..count.max(1) {
                 if count > 1 {
@@ -217,6 +235,7 @@ fn run() -> Result<()> {
             timeout,
             addr,
             log,
+            relay,
         } => {
             let code = match (code, tap) {
                 (Some(c), false) => c,
@@ -233,29 +252,35 @@ fn run() -> Result<()> {
                 }
                 _ => bail!("--code 和 --tap 必须二选一"),
             };
-            let addr = match addr {
-                Some(s) => Some(
-                    s.parse::<std::net::SocketAddr>()
-                        .with_context(|| format!("--addr 应为 ip:port，收到 {}", s))?,
-                ),
-                None => None,
-            };
+            let addr = parse_addr(addr)?;
+            let relay = parse_addr(relay)?;
+            let codes: Vec<String> = code
+                .split(',')
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty())
+                .collect();
+            if codes.is_empty() {
+                bail!("--code 不能为空");
+            }
             let mut header = Header {
                 kind: "text".into(),
                 name: None,
                 size: None,
             };
             let mut temp_tar: Option<PathBuf> = None;
-            let mut reader: Box<dyn Read> = if let Some(text) = text {
-                Box::new(Cursor::new(text.into_bytes()))
+            let bytes: Option<Vec<u8>>;
+            let file_source: Option<PathBuf>;
+            if let Some(text) = text {
+                bytes = Some(text.into_bytes());
+                file_source = None;
             } else if let Some(path) = file {
+                let meta = std::fs::metadata(&path)
+                    .with_context(|| format!("无法打开文件 {}", path.display()))?;
                 header.kind = "file".into();
                 header.name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                header.size = std::fs::metadata(&path).ok().map(|m| m.len());
-                Box::new(
-                    File::open(&path)
-                        .with_context(|| format!("无法打开文件 {}", path.display()))?,
-                )
+                header.size = Some(meta.len());
+                bytes = None;
+                file_source = Some(path);
             } else if let Some(path) = dir {
                 let name = path
                     .file_name()
@@ -277,7 +302,8 @@ fn run() -> Result<()> {
                 header.name = Some(format!("{}.tar", name));
                 header.size = std::fs::metadata(&tmp).ok().map(|m| m.len());
                 temp_tar = Some(tmp.clone());
-                Box::new(File::open(&tmp)?)
+                bytes = None;
+                file_source = Some(tmp);
             } else if clipboard {
                 let text = arboard::Clipboard::new()
                     .context("无法访问系统剪贴板")?
@@ -286,7 +312,8 @@ fn run() -> Result<()> {
                 if text.is_empty() {
                     bail!("剪贴板为空");
                 }
-                Box::new(Cursor::new(text.into_bytes()))
+                bytes = Some(text.into_bytes());
+                file_source = None;
             } else {
                 let mut input = Vec::new();
                 std::io::stdin()
@@ -295,25 +322,40 @@ fn run() -> Result<()> {
                 if input.is_empty() {
                     bail!("没有可发送的内容：用 --text/--file/--dir/--clipboard 或管道传入 stdin");
                 }
-                Box::new(Cursor::new(input))
-            };
+                bytes = Some(input);
+                file_source = None;
+            }
 
-            let opts = SendOptions {
-                code,
-                header,
-                local_only: local,
-                discover_timeout: Duration::from_secs(timeout),
-                addr,
-                log,
-            };
-            let result = send(&opts, reader.as_mut());
+            for (i, c) in codes.iter().enumerate() {
+                if codes.len() > 1 {
+                    eprintln!("── 广播 {} / {} ──", i + 1, codes.len());
+                }
+                let mut reader: Box<dyn Read> = match (&bytes, &file_source) {
+                    (Some(b), _) => Box::new(Cursor::new(b.clone())),
+                    (None, Some(p)) => Box::new(
+                        File::open(p).with_context(|| format!("无法打开文件 {}", p.display()))?,
+                    ),
+                    _ => unreachable!(),
+                };
+                let opts = SendOptions {
+                    code: c.clone(),
+                    header: header.clone(),
+                    local_only: local,
+                    discover_timeout: Duration::from_secs(timeout),
+                    addr,
+                    log,
+                    relay,
+                };
+                send(&opts, reader.as_mut())
+                    .with_context(|| format!("第 {} 个接收方（{}）发送失败", i + 1, c))?;
+            }
             if let Some(tmp) = temp_tar {
                 let _ = std::fs::remove_file(tmp);
             }
-            result?;
             eprintln!("发送完成");
             Ok(())
         }
+        Cmd::Relay { port, ttl } => agent_bridge::relay::serve(port, Duration::from_secs(ttl)),
         Cmd::History { limit } => {
             let entries = agent_bridge::history::recent(limit)?;
             if entries.is_empty() {
@@ -347,6 +389,16 @@ fn run() -> Result<()> {
             }
             Ok(())
         }
+    }
+}
+
+fn parse_addr(s: Option<String>) -> Result<Option<std::net::SocketAddr>> {
+    match s {
+        Some(s) => Ok(Some(
+            s.parse::<std::net::SocketAddr>()
+                .with_context(|| format!("应为 ip:port，收到 {}", s))?,
+        )),
+        None => Ok(None),
     }
 }
 

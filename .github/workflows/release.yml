@@ -46,9 +46,18 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           foreach ($b in "${{ matrix.bins }}".Split(" ")) { Copy-Item "target/release/$b.exe" dist/ }
           Compress-Archive -Path dist/* -DestinationPath "${{ matrix.artifact }}.zip"
+      - name: Package .deb
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p deb/DEBIAN deb/usr/bin deb/usr/share/doc/agent-bridge
+          cp target/release/agent-bridge deb/usr/bin/
+          printf 'Package: agent-bridge\nVersion: %s\nArchitecture: amd64\nMaintainer: Erimons-chan <m15993185163@163.com>\nDescription: Pairing-code secure transfer between AI tools\n SPAKE2 + ChaCha20-Poly1305 encrypted transfer over local machine, LAN or relay.\n' "${GITHUB_REF_NAME#v}" > deb/DEBIAN/control
+          cp LICENSE deb/usr/share/doc/agent-bridge/copyright
+          dpkg-deb --build --root-owner-group deb agent-bridge-linux-x86_64.deb
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             ${{ matrix.artifact }}.tar.gz
             ${{ matrix.artifact }}.zip
+            agent-bridge-linux-x86_64.deb
           fail_on_unmatched_files: false

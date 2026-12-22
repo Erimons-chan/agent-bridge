@@ -55,6 +55,7 @@ fn log_records_both_sides_and_never_the_code() {
         discover_timeout: Duration::from_secs(10),
         addr: None,
         log: true,
+        relay: None,
     };
     send(&opts, &mut Cursor::new(payload)).unwrap();
     handle.join().unwrap();
@@ -117,6 +118,7 @@ fn no_log_flag_means_no_history() {
         discover_timeout: Duration::from_secs(10),
         addr: None,
         log: false,
+        relay: None,
     };
     send(&opts, &mut Cursor::new(b"quiet".to_vec())).unwrap();
     handle.join().unwrap();
