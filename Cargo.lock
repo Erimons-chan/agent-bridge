@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "agent-bridge"
+name = "agent-bridge-cli"
 version = "0.4.0"
 dependencies = [
  "anyhow",

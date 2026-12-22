@@ -64,18 +64,32 @@ cd agent-bridge
 
 需要 [Rust](https://rustup.rs) 1.75+。macOS 会额外生成 `target/AgentBridge.app`，拖进 `/Applications` 即有菜单栏图标（可加登录项常驻）。
 
-## 30 秒上手
+## 如何使用（30 秒上手）
+
+完整操作手册（安装、分场景步骤、预期输出、故障排查）：**[docs/USAGE.md](docs/USAGE.md)**。
+
+最常用场景：A 电脑 AI 工具的输出 → B 电脑另一个 AI 工具。
+
+**① B 开接收**（任意终端）：
 
 ```bash
-# 接收方（Trae 侧，任意终端）
 agent-bridge recv --clipboard
-#   配对码:  42-amber-fox   等待接收…
-
-# 发送方（Qoder 侧）
-echo "重构建议：..." | agent-bridge send --code 42-amber-fox
+#   配对码:  42-amber-fox
+#   有效期 300 秒 · 一次性 · 本机 + 局域网 · 等待接收…
 ```
 
-内容进接收方剪贴板，去目标工具粘贴即可。
+**② 把码告诉 A**（聊天/口头/扫码均可；码 5 分钟过期、用一次即废）。
+
+**③ A 发送**（先复制好内容）：
+
+```bash
+agent-bridge send --code 42-amber-fox --clipboard
+# 发送完成
+```
+
+**④ B 粘贴**：B 显示 `已接收 … → clipboard`，内容已在剪贴板，去目标工具 Cmd/Ctrl+V。
+
+不动剪贴板的替代：`send --code 码 --text "内容"`，或 `cat 输出.md | agent-bridge send --code 码`。传文件/目录/跨互联网/碰一下等见 [操作手册](docs/USAGE.md) 与下方配方。
 
 ## 常用配方
 

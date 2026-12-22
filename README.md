@@ -74,7 +74,11 @@ On macOS the installer also produces `target/AgentBridge.app` — drag it to `/A
 
 ## Quick start (30 seconds)
 
-**Receiver** (Trae side, or any terminal):
+Full step-by-step manual (install, per-scenario commands, expected output, troubleshooting): **[docs/USAGE.md](docs/USAGE.md)** (Chinese).
+
+Most common case: output from an AI tool on machine A → another tool on machine B.
+
+**① Receiver** (any terminal on B):
 
 ```bash
 agent-bridge recv --clipboard
@@ -82,13 +86,18 @@ agent-bridge recv --clipboard
 #   Valid 300s · single-use · local + LAN · waiting…
 ```
 
-**Sender** (Qoder side):
+**② Tell A the code** (chat / verbally / QR scan; it expires in 5 min and is single-use).
+
+**③ Sender** (copy the content on A first):
 
 ```bash
-echo "refactor suggestion: ..." | agent-bridge send --code 42-amber-fox
+agent-bridge send --code 42-amber-fox --clipboard
+# 发送完成 (send complete)
 ```
 
-Content lands in the receiver's clipboard — paste into the target tool. Done.
+**④ Paste on B**: B prints `已接收 … → clipboard` — the content is in B's clipboard, paste into the target tool.
+
+Without touching the clipboard: `send --code <code> --text "..."`, or `cat output.md | agent-bridge send --code <code>`. Files, directories, cross-internet relay, tap-to-transfer: see the [manual](docs/USAGE.md) and recipes below.
 
 ## Usage
 
