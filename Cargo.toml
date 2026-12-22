@@ -1,0 +1,53 @@
+[package]
+name = "agent-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "Pairing-code based secure output transfer between AI tools, locally and over LAN"
+license = "MIT"
+authors = ["m15993185163 <m15993185163@163.com>"]
+repository = "https://github.com/m15993185163/agent-bridge"
+readme = "README.md"
+keywords = ["ai", "agent", "transfer", "pake", "lan"]
+categories = ["command-line-utilities", "cryptography"]
+
+[lib]
+name = "agent_bridge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agent-bridge"
+path = "src/main.rs"
+
+[[bin]]
+name = "agent-bridge-tray"
+path = "src/bin/tray.rs"
+required-features = ["tray"]
+
+[features]
+default = []
+tray = ["dep:tray-icon", "dep:tao", "dep:notify-rust"]
+hardware = ["dep:serialport"]
+
+[dependencies]
+anyhow = "1"
+arboard = "3"
+chacha20poly1305 = "0.10"
+clap = { version = "4", features = ["derive"] }
+dirs = "5"
+hex = "0.4"
+hkdf = "0.12"
+mdns-sd = "0.11"
+notify-rust = { version = "4", optional = true }
+qrcode = { version = "0.14", default-features = false }
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serialport = { version = "4", optional = true }
+sha2 = "0.10"
+spake2 = "0.4"
+tao = { version = "0.34", optional = true }
+tray-icon = { version = "0.21", optional = true }
+
+[profile.release]
+lto = true
+strip = true
