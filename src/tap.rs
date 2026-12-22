@@ -62,12 +62,12 @@ pub fn read_code(rssi_threshold: i16, timeout: Duration) -> Result<String> {
 
         let Some((peripheral, rssi)) = best else {
             bail!(
-                "没有扫描到 agent-bridge dongle（确认接收方已 recv --serial 且 dongle 已刷固件）"
+                "没有扫描到 agent-bridge（确认接收方已 recv --ble，或 dongle 已 recv --serial 且刷好固件）"
             );
         };
         if rssi < rssi_threshold {
             bail!(
-                "检测到 dongle 但信号太弱 (RSSI {} < {})：把两台设备再靠近一些（约 10-20cm）",
+                "检测到 agent-bridge 但信号太弱 (RSSI {} < {})：把两台设备再靠近一些（约 10-20cm）",
                 rssi,
                 rssi_threshold
             );

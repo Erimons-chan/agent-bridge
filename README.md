@@ -38,7 +38,7 @@ flowchart LR
 - **Any sink** — stdout pipe, file, system clipboard, or `--exec` straight into the next program
 - **Menu-bar bot** — one click: receive → clipboard → system notification (pure Rust, no web stack)
 - **Installable AI skill** — say "send this to my colleague, code is 42-amber-fox" inside Qoder / Claude Code
-- **Hardware tap** — ESP32 dongle advertises over BLE; `send --tap` reads the code at ~10–20 cm proximity; NFC tag support in firmware
+- **Hardware tap** — `send --tap` reads the code at ~10–20 cm proximity from an ESP32 dongle **or the receiver's own Bluetooth** (`recv --ble`, no hardware needed); NFC tag support in firmware
 - **Network fallbacks** — `--addr ip:port` direct connect for mDNS-blocked corporate networks; works over Tailscale/ZeroTier
 - **Cross-internet relay** — self-host `agent-bridge relay`, both sides add `--relay host:port`; the relay only sees fingerprints and ciphertext, encryption stays end-to-end
 - **One-to-many broadcast** — `send --code "code1,code2,..."` delivers the same payload to several receivers in one command
@@ -107,6 +107,7 @@ Content lands in the receiver's clipboard — paste into the target tool. Done.
 | `--port <p>` | fixed listen port (pair with `send --addr`) |
 | `--ttl <secs>` | code lifetime (default 300) |
 | `--serial <dev>` | write code to hardware dongle (feature `hardware`) |
+| `--ble` | advertise the code over this computer's own Bluetooth — dongle-free tap (feature `ble`) |
 | `--relay <ip:port>` | register the code on a relay instead of local/LAN discovery |
 | `--log` | append this transfer's metadata to the local history log |
 
@@ -115,7 +116,7 @@ Content lands in the receiver's clipboard — paste into the target tool. Done.
 | Flag | Effect |
 |---|---|
 | `--code <code>` | pairing code (case/space tolerant); comma-separated list broadcasts to several receivers |
-| `--tap` | **hardware tap**: BLE-scan nearby dongle, read code at proximity (feature `ble`) |
+| `--tap` | **tap**: BLE-scan a nearby dongle or a `recv --ble` computer, read code at proximity (feature `ble`) |
 | `--rssi <dBm>` | tap proximity threshold (default −55 ≈ 10–20 cm) |
 | `--text <t>` / `--file <p>` / `--dir <p>` / `--clipboard` | payload source (default: stdin) |
 | `--addr <ip:port>` | skip discovery, direct connect |
@@ -250,16 +251,22 @@ Menu: **Start receiving → clipboard** / Stop / Quit. Incoming content triggers
 | Tier | Hardware | Cost | Status |
 |---|---|---|---|
 | 0 | QR on screen (`recv --qr`), phone scans | $0 | ✅ shipped |
+| 0.5 | **No hardware**: receiver's own BLE (`recv --ble`) + `send --tap` | $0 | ✅ shipped (macOS/Windows/Linux, feature `ble`) |
 | 1 | Phone NFC reads NTAG sticker written by dongle | ~$0.5/tag | 🔧 firmware ready |
 | 2 | ESP32-C3 dongle: BLE advertise + `send --tap` | ~$3/board | ✅ host side shipped, firmware skeleton |
 | 3 | ESP32 + PN532: dynamic NFC tag rewriting | ~$5 extra | 🔧 firmware skeleton |
 
 ```bash
-# receiver machine: dongle plugged in, firmware flashed (firmware/README.md)
+# dongle-free tap: receiver advertises over its own Bluetooth (build with --features ble)
+agent-bridge recv --ble --clipboard          # receiver machine
+agent-bridge send --tap --file report.pdf    # sender: bring close (~10-20 cm)
+
+# or with a dongle: plugged in, firmware flashed (firmware/README.md)
 agent-bridge recv --clipboard --serial /dev/cu.usbmodem1101
-# sender machine: bring laptops/dongles close (~10-20 cm)
 agent-bridge send --tap --file report.pdf
 ```
+
+The code is never broadcast in the clear: BLE advertising carries only the name `agent-bridge`; the code is served through an encrypted-channel-independent GATT read, exactly like the dongle. macOS asks for Bluetooth permission on first use.
 
 ## Scenarios
 
@@ -279,7 +286,8 @@ Full matrix — local cross-tool, LAN teammates, restricted networks, overlay ne
 - [x] v0.3 clipboard→clipboard, directories, `--exec`, `--confirm`, `--count`, progress, BLE `--tap`, completions, CI
 - [x] opt-in transfer history (`recv/send --log`, `agent-bridge history`)
 - [x] v0.4 cross-internet relay (E2E encrypted), one-to-many broadcast, `.deb` releases; Homebrew formula + winget manifests in `packaging/`
-- [ ] v0.5 NFC dynamic tags on real hardware, built-in-BLE peripheral mode
+- [x] built-in-BLE peripheral mode (`recv --ble`): dongle-free tap on macOS/Windows/Linux
+- [ ] v0.5 NFC dynamic tags on real hardware
 - [ ] Homebrew tap publication / winget-pkgs submission
 
 ## Development
@@ -291,7 +299,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-Architecture: `code` (pairing codes) · `crypto` (SPAKE2 + AEAD channel) · `proto` (framing) · `rendezvous` (discovery) · `relay` (cross-internet rendezvous) · `transfer` (pipeline) · `history` (opt-in audit log) · `tap` (BLE) — discovery and transport are decoupled so new code carriers (NFC, QR) plug in without touching the encrypted core.
+Architecture: `code` (pairing codes) · `crypto` (SPAKE2 + AEAD channel) · `proto` (framing) · `rendezvous` (discovery) · `relay` (cross-internet rendezvous) · `transfer` (pipeline) · `history` (opt-in audit log) · `tap` (BLE scan) · `peripheral` (built-in BLE advertise) — discovery and transport are decoupled so new code carriers (NFC, QR) plug in without touching the encrypted core.
 
 Cross-machine transfer is verified in CI-style Docker simulation (two isolated Linux containers + macOS host, see `scripts/docker-sim.sh`).
 

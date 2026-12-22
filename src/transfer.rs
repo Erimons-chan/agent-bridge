@@ -42,6 +42,8 @@ pub struct RecvOptions {
     pub log: bool,
     /// Rendezvous relay for cross-internet transfers (replaces discovery).
     pub relay: Option<std::net::SocketAddr>,
+    /// Advertise the code over the computer's own BLE (dongle-free tap).
+    pub ble: bool,
 }
 
 impl Default for RecvOptions {
@@ -57,6 +59,7 @@ impl Default for RecvOptions {
             confirm: false,
             log: false,
             relay: None,
+            ble: false,
         }
     }
 }
@@ -148,6 +151,19 @@ pub fn recv(opts: &RecvOptions, on_code: impl FnOnce(&str)) -> Result<RecvOutcom
     #[cfg(not(feature = "hardware"))]
     if opts.serial.is_some() {
         bail!("--serial 需要 hardware feature：cargo build --features hardware");
+    }
+
+    #[cfg(feature = "ble")]
+    let _ble = if opts.ble {
+        let guard = crate::peripheral::PeripheralGuard::start(&code)?;
+        eprintln!("BLE 外设模式：本机蓝牙正在广播配对码（发送方 send --tap 可直接读取）");
+        Some(guard)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "ble"))]
+    if opts.ble {
+        bail!("--ble 需要 ble feature：cargo build --features ble");
     }
 
     if let Some(relay_addr) = opts.relay {

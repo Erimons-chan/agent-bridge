@@ -20,7 +20,7 @@
 #ifdef ENABLE_NFC
 #include <Wire.h>
 #include <Adafruit_PN532.h>
-Adafruit_PN532 nfc(6, 7); // I2C SDA, SCL (adjust for your board)
+Adafruit_PN532 nfc(6, 7); // IRQ, RESET pins (adjust for your board)
 #endif
 
 #define SERVICE_UUID "7e400001-b5a3-f393-e0a9-e50e24dcca9e"
@@ -62,7 +62,7 @@ void startAdvertising(const String &fp) {
 void writeNfcTag(const String &code) {
   uint8_t record[64];
   size_t payloadLen = 3 + code.length(); // status byte + "en" + text
-  size_t recLen = 1 + 1 + 1 + 3 + code.length(); // hdr, typeLen, payloadLen, "T", "en"+text
+  size_t recLen = 7 + code.length(); // hdr, typeLen, payloadLen, 'T', status+"en"+text
   size_t i = 0;
   record[i++] = 0x03;                    // NDEF message TLV
   record[i++] = recLen;
@@ -74,7 +74,7 @@ void writeNfcTag(const String &code) {
   record[i++] = 'e'; record[i++] = 'n';
   memcpy(record + i, code.c_str(), code.length()); i += code.length();
   record[i++] = 0xFE;                    // terminator TLV
-  for (size_t page = 4; page * 4 < i + 4; page++) {
+  for (size_t page = 4; (page - 4) * 4 < i; page++) {
     uint8_t block[4] = {0, 0, 0, 0};
     size_t off = (page - 4) * 4;
     for (int j = 0; j < 4 && off + j < i; j++) block[j] = record[off + j];

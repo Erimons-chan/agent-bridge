@@ -24,7 +24,8 @@ If neither exists, tell the user to build it:
 ## Send (default flow)
 
 1. Get the pairing code: ask the user (format `42-amber-fox`), or use `--tap`
-   for hardware BLE tap-to-read (needs a dongle; never guess a code).
+   for BLE tap-to-read (an ESP32 dongle or the receiver's own Bluetooth via
+   `recv --ble`; needs a `--features ble` build; never guess a code).
 2. Send the content the user indicates (last output, a file, a directory,
    or the current clipboard):
 
@@ -35,7 +36,7 @@ printf '%s' "$CONTENT" | agent-bridge send --code <code>
 agent-bridge send --code <code> --file <path>
 agent-bridge send --code <code> --dir <path>
 agent-bridge send --code <code> --clipboard
-# hardware tap instead of a typed code
+# tap instead of a typed code (dongle or receiver running recv --ble)
 agent-bridge send --tap --file <path>
 # mDNS-blocked network: ask receiver for ip:port (recv --port 51234)
 agent-bridge send --code <code> --addr <ip:port>
@@ -59,6 +60,7 @@ agent-bridge recv --exec "<cmd>"          # pipe straight into another program
 agent-bridge recv --confirm               # operator approves each transfer
 agent-bridge recv --count 5 --out <dir>   # team round-robin, fresh code per round
 agent-bridge recv --clipboard --relay <host:port>  # receive via relay (sender must use same relay)
+agent-bridge recv --ble --clipboard       # advertise code over own Bluetooth; sender uses --tap (ble feature)
 ```
 
 Read the code from stderr and show it to the user prominently. After the

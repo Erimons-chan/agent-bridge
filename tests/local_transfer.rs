@@ -36,6 +36,7 @@ fn run_transfer(payload: Vec<u8>, header: Header) -> Vec<u8> {
             confirm: false,
             log: false,
             relay: None,
+            ble: false,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
     });
@@ -105,6 +106,7 @@ fn wrong_code_is_rejected() {
             confirm: false,
             log: false,
             relay: None,
+            ble: false,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap())
     });
@@ -173,6 +175,7 @@ fn direct_addr_transfer() {
             confirm: false,
             log: false,
             relay: None,
+            ble: false,
         };
         recv(&opts, |code| tx.send(code.to_string()).unwrap()).unwrap()
     });

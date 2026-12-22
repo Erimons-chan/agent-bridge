@@ -27,7 +27,7 @@ required-features = ["tray"]
 default = []
 tray = ["dep:tray-icon", "dep:tao", "dep:notify-rust"]
 hardware = ["dep:serialport"]
-ble = ["dep:btleplug", "dep:tokio", "dep:uuid"]
+ble = ["dep:btleplug", "dep:tokio", "dep:uuid", "dep:objc2", "dep:objc2-foundation", "dep:objc2-core-bluetooth", "dep:dispatch2", "dep:windows", "dep:dbus"]
 
 [dependencies]
 anyhow = "1"
@@ -53,6 +53,18 @@ tao = { version = "0.34", optional = true }
 tokio = { version = "1", features = ["rt", "time"], optional = true }
 tray-icon = { version = "0.21", optional = true }
 uuid = { version = "1", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", optional = true, features = ["NSString", "NSData", "NSArray", "NSDictionary", "NSError", "NSObject", "std"] }
+objc2-core-bluetooth = { version = "0.3", optional = true, features = ["CBPeripheralManager", "CBCharacteristic", "CBService", "CBAttribute", "CBATTRequest", "CBError", "CBUUID", "CBManager", "CBAdvertisementData", "CBCentral", "CBPeer", "dispatch2", "std"] }
+dispatch2 = { version = "0.3", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", optional = true, features = ["Foundation", "Devices_Bluetooth", "Devices_Bluetooth_GenericAttributeProfile", "Devices_Bluetooth_Advertisement", "Storage_Streams"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = { version = "0.9", optional = true }
 
 [profile.release]
 lto = true

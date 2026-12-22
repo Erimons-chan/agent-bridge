@@ -37,7 +37,7 @@ flowchart LR
 - **任意去处**：stdout 管道、文件、系统剪贴板、`--exec` 直接喂给下一个程序
 - **菜单栏小 bot**：一键接收→剪贴板+系统通知（纯 Rust，无 web 栈）
 - **可安装 AI skill**：在 Qoder / Claude Code 里说「把输出发给同事，码是 xxx」即可
-- **硬件碰传**：ESP32 dongle BLE 广播，`send --tap` 靠近 10-20cm 自动读码；固件支持 NFC 写标签
+- **硬件碰传**：`send --tap` 靠近 10-20cm 自动读码——读 ESP32 dongle，或**接收方电脑自带蓝牙**（`recv --ble`，零硬件）；固件支持 NFC 写标签
 - **网络兜底**：`--addr ip:port` 直连（mDNS 被禁的公司网络）；Tailscale/ZeroTier 可用
 - **跨互联网中继**：自建 `agent-bridge relay`，两端加 `--relay 主机:端口`；中继只见指纹与密文，加密仍是端到端
 - **一对多广播**：`send --code "码1,码2,..."` 一条命令把同一内容发给多个接收方
@@ -109,7 +109,11 @@ agent-bridge relay --port 9000                                    # 中继主机
 agent-bridge recv --clipboard --relay 主机:9000                   # B
 agent-bridge send --code 42-amber-fox --text "..." --relay 主机:9000  # A
 
-# 硬件碰一下（B 插 dongle，A 用自带蓝牙）
+# 碰一下·零硬件（B 用自带蓝牙广播，需 --features ble 构建）
+agent-bridge recv --ble --clipboard                       # B
+agent-bridge send --tap --clipboard                       # A 靠近即传
+
+# 碰一下·dongle（B 插 dongle，A 用自带蓝牙）
 agent-bridge recv --clipboard --serial /dev/cu.usbmodem1101   # B
 agent-bridge send --tap --clipboard                           # A 靠近即传
 ```
@@ -158,9 +162,17 @@ agent-bridge relay --port 9000                # 中继主机（槽位 300 秒过
 | 档 | 硬件 | 成本 | 状态 |
 |---|---|---|---|
 | 0 | 屏幕二维码 `recv --qr`，手机扫 | 0 元 | ✅ 已发布 |
+| 0.5 | **零硬件**：接收方自带蓝牙 `recv --ble` + `send --tap` | 0 元 | ✅ 已发布（macOS/Windows/Linux，`ble` feature） |
 | 1 | 手机 NFC 读 dongle 写的 NTAG 贴纸 | ~0.5 元/张 | 🔧 固件就绪 |
 | 2 | ESP32-C3 dongle + `send --tap` | ~15 元/块 | ✅ 主机侧已发布 |
 | 3 | ESP32 + PN532 动态写 NFC | +~15 元 | 🔧 固件骨架 |
+
+```bash
+agent-bridge recv --ble --clipboard          # 接收方：自带蓝牙广播（--features ble 构建）
+agent-bridge send --tap --file report.pdf    # 发送方：靠近 10-20cm 即传
+```
+
+码本身从不广播：BLE 广播里只有名字 `agent-bridge`，码要建 GATT 连接后才能读到——和 dongle 同一套安全模型。macOS 首次使用会弹蓝牙权限授权。
 
 ## 验证
 
@@ -175,7 +187,8 @@ agent-bridge relay --port 9000                # 中继主机（槽位 300 秒过
 - [x] v0.3 剪贴板互传、目录、exec、确认、多轮、进度、BLE 碰传、补全、CI
 - [x] 可选传输历史（`recv/send --log`、`agent-bridge history`）
 - [x] v0.4 跨互联网中继（仍端到端加密）、一对多广播、`.deb` 自动构建；Homebrew formula + winget 清单在 `packaging/`
-- [ ] v0.5 NFC 动态标签上板、电脑自带 BLE 外设模式
+- [x] 电脑自带 BLE 外设模式（`recv --ble`）：macOS/Windows/Linux 零硬件碰传
+- [ ] v0.5 NFC 动态标签上板（待购硬件验证）
 - [ ] Homebrew tap 发布 / winget-pkgs 提交
 
 ## 许可证

@@ -62,6 +62,9 @@ enum Cmd {
         /// 跨互联网中继服务器 ip:port（替代局域网发现，仍端到端加密）
         #[arg(long)]
         relay: Option<String>,
+        /// 用本机蓝牙广播配对码（代替 dongle，发送方 --tap 直接读；需 ble feature）
+        #[arg(long)]
+        ble: bool,
     },
     /// 发送方：凭配对码投递内容（--text / --file / --dir / --clipboard / stdin）
     Send {
@@ -173,6 +176,7 @@ fn run() -> Result<()> {
             count,
             log,
             relay,
+            ble,
         } => {
             let relay = parse_addr(relay)?;
             let opts = RecvOptions {
@@ -186,6 +190,7 @@ fn run() -> Result<()> {
                 confirm,
                 log,
                 relay,
+                ble,
             };
             for i in 0..count.max(1) {
                 if count > 1 {
